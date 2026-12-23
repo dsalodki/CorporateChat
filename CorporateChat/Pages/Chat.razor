@@ -90,8 +90,8 @@
         _typing = true;
         await ScrollAsync();
 
-        var reply = await ChatService.SendAsync(UserId, text);
-        _messages.Add(reply);
+        // var reply = await ChatService.SendAsync(UserId, text);
+        // _messages.Add(reply);
         _typing = false;
         await ScrollAsync();
     }

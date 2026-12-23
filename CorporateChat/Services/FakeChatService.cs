@@ -14,15 +14,15 @@ public class FakeChatService : IChatService
 
     public IReadOnlyList<ChatMessage> GetHistory(int userId) => Get(userId);
 
-    public async Task<ChatMessage> SendAsync(int userId, string text)
+    public async Task SendAsync(int userId, string text)
     {
         var list = Get(userId);
         list.Add(new ChatMessage("Вы", text, DateTime.Now, true));
 
-        await Task.Delay(800);
+        //await Task.Delay(800);
 
-        var reply = new ChatMessage("Собеседник", $"Получил: {text}", DateTime.Now, false);
-        list.Add(reply);
-        return reply;
+        //var reply = new ChatMessage("Собеседник", $"Получил: {text}", DateTime.Now, false);
+        //list.Add(reply);
+        //return reply;
     }
 }

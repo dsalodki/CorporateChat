@@ -1,0 +1,27 @@
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+.chat-messages {
+    overflow-y: auto;
+    flex: 1;
+    padding: 16px;
+}
+
+.msg-row {
+    display: flex;
+    margin-bottom: 12px;
+}
+
+    .msg-row.me {
+        justify-content: flex-end;
+    }
+
+.msg-bubble {
+    max-width: 70%;
+    padding: 8px 14px;
+    border-radius: 16px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

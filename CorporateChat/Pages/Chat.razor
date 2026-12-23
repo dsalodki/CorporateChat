@@ -1,0 +1,105 @@
+﻿@page "/chat/{UserId:int}"
+@using Microsoft.JSInterop
+@inject IChatService ChatService
+@inject IUserService UserService
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<MudContainer MaxWidth="MaxWidth.Medium" Class="pa-0" Style="height:calc(100vh - 64px);">
+    <MudPaper Class="d-flex flex-column" Style="height:100%;" Elevation="0" Square="true">
+
+        <div class="pa-2 d-flex align-center" style="gap:8px;">
+            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("/"))" />
+            @if (_user is not null)
+            {
+                <MudAvatar Color="Color.Primary" Size="Size.Small">@_user.Name[0]</MudAvatar>
+                <div>
+                    <MudText Typo="Typo.subtitle1">@_user.Name</MudText>
+                    <MudText Typo="Typo.caption" Color="@(_user.Online ? Color.Success : Color.Default)">
+                        @(_user.Online ? "в сети" : "не в сети")
+                    </MudText>
+                </div>
+            }
+        </div>
+        <MudDivider />
+
+        <div class="chat-messages" @ref="_container">
+            @foreach (var m in _messages)
+            {
+                <div class="msg-row @(m.IsMine ? "me" : "")">
+                    <div class="msg-bubble mud-elevation-1"
+                         style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
+                        color:@(m.IsMine ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-primary)")">
+                        @m.Text
+                        <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right;">
+                            @m.Time.ToString("HH:mm")
+                        </MudText>
+                    </div>
+                </div>
+            }
+            @if (_typing)
+            {
+                <MudText Typo="Typo.caption" Class="ml-2">@_user?.Name печатает...</MudText>
+            }
+        </div>
+
+        <MudDivider />
+        <div class="pa-3 d-flex align-center" style="gap:8px;">
+            <MudTextField @bind-Value="_input" T="string" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Placeholder="Введите сообщение..." Immediate="true"
+                          OnKeyDown="OnKeyDown" />
+            <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
+                           Disabled="@(string.IsNullOrWhiteSpace(_input))" OnClick="SendAsync" />
+        </div>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    [Parameter] public int UserId { get; set; }
+
+    private ChatUser? _user;
+    private List<ChatMessage> _messages = new();
+    private string _input = "";
+    private bool _typing;
+    private ElementReference _container;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _user = await UserService.GetUserAsync(UserId);
+        if (_user is null) { Nav.NavigateTo("/"); return; }
+        _messages = ChatService.GetHistory(UserId).ToList();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("scrollToBottom", _container);
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey) await SendAsync();
+    }
+
+    private async Task SendAsync()
+    {
+        var text = _input?.Trim();
+        if (string.IsNullOrEmpty(text) || _typing) return;
+
+        _input = "";
+        _messages.Add(new("Вы", text, DateTime.Now, true));
+        _typing = true;
+        await ScrollAsync();
+
+        var reply = await ChatService.SendAsync(UserId, text);
+        _messages.Add(reply);
+        _typing = false;
+        await ScrollAsync();
+    }
+
+    private async Task ScrollAsync()
+    {
+        StateHasChanged();
+        await Task.Delay(30);
+        await JS.InvokeVoidAsync("scrollToBottom", _container);
+    }
+}

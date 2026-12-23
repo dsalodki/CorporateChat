@@ -1,0 +1,54 @@
+﻿@page "/"
+@inject IUserService UserService
+@inject NavigationManager Nav
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="pa-4">
+    <MudText Typo="Typo.h5" Class="mb-3">Сотрудники</MudText>
+
+    <MudTextField @bind-Value="_search" T="string" Immediate="true"
+                  Placeholder="Поиск по имени..." Adornment="Adornment.Start"
+                  AdornmentIcon="@Icons.Material.Filled.Search"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+
+    @if (_users is null)
+    {
+        <MudProgressLinear Indeterminate="true" />
+    }
+    else
+    {
+        <MudPaper Elevation="1">
+            <MudList T="string" Clickable="true">
+                @foreach (var u in Filtered)
+                {
+                    <MudListItem T="string" OnClick="@(() => Open(u.Id))">
+                        <div class="d-flex align-center" style="gap:12px;">
+                            <MudBadge Color="@(u.Online ? Color.Success : Color.Default)"
+                                      Dot="true" Overlap="true" Origin="Origin.BottomRight">
+                                <MudAvatar Color="Color.Primary">@u.Name[0]</MudAvatar>
+                            </MudBadge>
+                            <div>
+                                <MudText Typo="Typo.subtitle1">@u.Name</MudText>
+                                <MudText Typo="Typo.caption">@u.Position</MudText>
+                            </div>
+                        </div>
+                    </MudListItem>
+                    <MudDivider />
+                }
+            </MudList>
+        </MudPaper>
+    }
+</MudContainer>
+
+@code {
+    private IReadOnlyList<ChatUser>? _users;
+    private string _search = "";
+
+    private IEnumerable<ChatUser> Filtered =>
+        _users!.Where(u => string.IsNullOrWhiteSpace(_search) ||
+                           u.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() =>
+        _users = await UserService.GetUsersAsync();
+
+    private void Open(int id) => Nav.NavigateTo($"/chat/{id}");
+}

@@ -14,6 +14,7 @@ namespace CorporateChat
             builder.RootComponents.Add<HeadOutlet>("head::after");
 
             builder.Services.AddMudServices();
+            builder.Services.AddScoped<IAuthService, AuthService>();
             builder.Services.AddScoped<IChatService, FakeChatService>();
             builder.Services.AddScoped<IUserService, FakeUserService>();
 

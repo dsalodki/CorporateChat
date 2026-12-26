@@ -1,9 +1,16 @@
 ﻿@page "/"
 @inject IUserService UserService
+@inject IAuthService Auth
 @inject NavigationManager Nav
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="pa-4">
-    <MudText Typo="Typo.h5" Class="mb-3">Сотрудники</MudText>
+    <div class="d-flex align-center justify-space-between mb-3">
+        <MudText Typo="Typo.h5">Сотрудники</MudText>
+        <MudButton Variant="Variant.Text" Color="Color.Error"
+                   OnClick="LogoutAsync" StartIcon="@Icons.Material.Filled.ExitToApp">
+            Выйти
+        </MudButton>
+    </div>
 
     <MudTextField @bind-Value="_search" T="string" Immediate="true"
                   Placeholder="Поиск по имени..." Adornment="Adornment.Start"
@@ -47,8 +54,21 @@
         _users!.Where(u => string.IsNullOrWhiteSpace(_search) ||
                            u.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Auth.GetCurrentUserAsync() is null)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
         _users = await UserService.GetUsersAsync();
+    }
 
     private void Open(int id) => Nav.NavigateTo($"/chat/{id}");
+
+    private async Task LogoutAsync()
+    {
+        await Auth.LogoutAsync();
+        Nav.NavigateTo("/login");
+    }
 }

@@ -1,0 +1,92 @@
+@page "/login"
+@inject IAuthService Auth
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="pa-4 mt-8">
+    <MudPaper Elevation="2" Class="pa-6">
+        <MudText Typo="Typo.h4" Class="text-center mb-2">Вход</MudText>
+        <MudText Typo="Typo.subtitle2" Class="text-center mb-4" Color="Color.Secondary">
+            Войдите в свой аккаунт
+        </MudText>
+
+        <MudTextField @bind-Value="_username" T="string"
+                      Label="Имя пользователя" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true"
+                      Disabled="@_loading" Class="mb-3" />
+
+        <MudTextField @bind-Value="_password" T="string"
+                      Label="Пароль" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true"
+                      Disabled="@_loading"
+                      InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                      Adornment="Adornment.End"
+                      AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                      OnAdornmentClick="TogglePassword"
+                      Class="mb-3" />
+
+        <MudText Typo="Typo.caption" Color="Color.Default">
+            @_password.Length / 4+ символов
+        </MudText>
+
+        <MudText Typo="Typo.caption" Color="Color.Error" Class="mb-2">
+            @_error
+        </MudText>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                   FullWidth="true" Disabled="@_loading"
+                   OnClick="LoginAsync" StartIcon="@Icons.Material.Filled.Login">
+            Войти
+        </MudButton>
+
+        <MudText Typo="Typo.body2" Class="text-center mt-3">
+            Нет аккаунта? <span @onclick="GoToRegister" style="color:var(--mud-palette-primary);text-decoration:underline;cursor:pointer;">Зарегистрироваться</span>
+        </MudText>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private string _username = "";
+    private string _password = "";
+    private bool _showPassword;
+    private string _error = "";
+    private bool _loading;
+
+    private async Task LoginAsync()
+    {
+        _error = "";
+        if (string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_password))
+        {
+            _error = "Заполните все поля.";
+            return;
+        }
+
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            var user = await Auth.LoginAsync(_username, _password);
+            if (user is null)
+            {
+                _error = "Неверное имя пользователя или пароль.";
+            }
+            else
+            {
+                Nav.NavigateTo("/");
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void GoToRegister() => Nav.NavigateTo("/register");
+
+    private void TogglePassword() => _showPassword = !_showPassword;
+}

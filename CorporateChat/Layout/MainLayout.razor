@@ -1,4 +1,7 @@
 ﻿@inherits LayoutComponentBase
+@inject IAuthService Auth
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
 
 <MudThemeProvider @bind-IsDarkMode="_dark" />
 <MudPopoverProvider />
@@ -10,6 +13,21 @@
         <MudIcon Icon="@Icons.Material.Filled.Chat" Class="mr-2" />
         <MudText Typo="Typo.h6">Chat</MudText>
         <MudSpacer />
+
+        @if (_currentUser is not null)
+        {
+            <MudMenu Position="Position.BottomRight">
+                <MudIconButton Icon="@Icons.Material.Filled.AccountCircle" Color="Color.Inherit" />
+                <MudMenuItem>
+                    <MudText>@_currentUser.DisplayName</MudText>
+                </MudMenuItem>
+                <MudMenuItem OnClick="LogoutAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.ExitToApp" Class="mr-1" />
+                    Выйти
+                </MudMenuItem>
+            </MudMenu>
+        }
+
         <MudIconButton Icon="@(_dark ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)"
                        Color="Color.Inherit" OnClick="@(() => _dark = !_dark)" />
     </MudAppBar>
@@ -20,4 +38,18 @@
 
 @code {
     private bool _dark;
+    private User? _currentUser;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _currentUser = await Auth.GetCurrentUserAsync();
+    }
+
+    private async Task LogoutAsync()
+    {
+        await Auth.LogoutAsync();
+        _currentUser = null;
+        Snackbar.Add("Вы вышли из системы.", Severity.Info);
+        Nav.NavigateTo("/login");
+    }
 }

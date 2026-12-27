@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="CorparateChat/CorparateChat.Client/CorparateChat.Client.csproj" />
+  <Project Path="CorparateChat/CorparateChat/CorparateChat.csproj" />
+</Solution>

@@ -1,0 +1,9 @@
+﻿using CorparateChat.Client.Models;
+
+namespace CorporateChat.Services;
+
+public interface IChatService
+{
+    Task<IReadOnlyList<ChatMessage>> GetHistoryAsync(int userId);
+    Task<ChatMessage> SendAsync(int userId, string text);
+}

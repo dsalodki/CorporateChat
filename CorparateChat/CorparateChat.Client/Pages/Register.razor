@@ -1,6 +1,8 @@
 @page "/register"
 @using CorporateChat.Services
+@using Microsoft.AspNetCore.Authorization
 @using MudBlazor
+@attribute [AllowAnonymous]
 @inject IAuthService Auth
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
@@ -97,8 +99,8 @@
         try
         {
             await Auth.RegisterAsync(_username, _displayName, _password);
-            Snackbar.Add("Регистрация успешна. Теперь войдите.", Severity.Success);
-            Nav.NavigateTo("/login");
+            Snackbar.Add("Регистрация успешна.", Severity.Success);
+            Nav.NavigateTo("/");
         }
         catch (Exception ex)
         {

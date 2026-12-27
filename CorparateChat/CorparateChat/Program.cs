@@ -3,67 +3,96 @@ using CorparateChat.Client.Pages;
 using CorparateChat.Components;
 using CorporateChat.Server.Data;
 using CorporateChat.Services;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using MudBlazor.Services;
+using System.Diagnostics;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace CorparateChat
 {
     public class Program
     {
+        private static string _keysPath = string.Empty;
+
         public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
 
             builder.Services.AddMudServices();
 
-            builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.Configuration["URLS"]!.Split(';')[0]) });
+            //builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.Configuration["URLS"]!.Split(';')[0]) });
 
-            //builder.Services.AddHttpClient("Server.", httpClient => httpClient.BaseAddress = new Uri(
-            //    builder.Configuration["URLS"]!.Split(';')[0]));
+            builder.Services.AddHttpClient("Server", httpClient => httpClient.BaseAddress = new Uri(
+                builder.Configuration["URLS"]!.Split(';')[0]));
 
-            builder.Services.AddScoped<IAuthService, AuthService>();
-            builder.Services.AddScoped<IChatService, ApiChatService>();
-            builder.Services.AddScoped<IUserService, ApiUserService>();
+            builder.Services.AddScoped<IAuthService, Server.Services.ServerAuthService>();
+            builder.Services.AddScoped<IChatService, Server.Services.ServerChatService>();
+            builder.Services.AddScoped<IUserService, Server.Services.ServerUserService>();
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddSingleton<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, Server.Services.ServerAuthStateProvider>();
 
             // Add services to the container.
             builder.Services.AddRazorComponents()
-                .AddInteractiveWebAssemblyComponents();
+                .AddInteractiveWebAssemblyComponents()
+                .AddAuthenticationStateSerialization();
 
             var connectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? throw new InvalidOperationException("Connection string 'Postgres' is not configured.");
 
-            builder.Services.AddDbContext<ChatDbContext>(options => options.UseNpgsql(connectionString));
+            builder.Services.AddDbContext<ChatDbContext>(options =>
+                options.UseNpgsql(connectionString, npgsqlOptions =>
+                    npgsqlOptions.CommandTimeout(10)));
             builder.Services.AddScoped<IPasswordHasher<UserEntity>, PasswordHasher<UserEntity>>();
+
+            _keysPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CorporateChat", "DataProtection-Keys");
+
+            if (!Directory.Exists(_keysPath)){
+                Directory.CreateDirectory(_keysPath);
+            }
+
+            var jwtKeyPath = Path.Combine(_keysPath, "jwt-key.txt");
+            string jwtKey;
+            if (File.Exists(jwtKeyPath))
+            {
+                jwtKey = File.ReadAllText(jwtKeyPath);
+            }
+            else
+            {
+                using var rng = RandomNumberGenerator.Create();
+                var bytes = new byte[64];
+                rng.GetBytes(bytes);
+                jwtKey = Convert.ToBase64String(bytes);
+                File.WriteAllText(jwtKeyPath, jwtKey);
+            }
+
+            var key = Encoding.UTF8.GetBytes(jwtKey);
             builder.Services
-                .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-                .AddCookie(options =>
+                .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+                .AddJwtBearer(options =>
                 {
-                    options.Cookie.Name = "CorporateChat.Session";
-                    options.Cookie.HttpOnly = true;
-                    options.Cookie.SameSite = SameSiteMode.Lax;
-                    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
-                        ? CookieSecurePolicy.SameAsRequest
-                        : CookieSecurePolicy.Always;
-                    options.ExpireTimeSpan = TimeSpan.FromDays(14);
-                    options.SlidingExpiration = true;
-                    options.Events.OnRedirectToLogin = context =>
+                    options.TokenValidationParameters = new TokenValidationParameters
                     {
-                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        return Task.CompletedTask;
-                    };
-                    options.Events.OnRedirectToAccessDenied = context =>
-                    {
-                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                        return Task.CompletedTask;
+                        ValidateIssuer = false,
+                        ValidateAudience = false,
+                        ValidateLifetime = true,
+                        ValidateIssuerSigningKey = true,
+                        IssuerSigningKey = new SymmetricSecurityKey(key)
                     };
                 });
-            builder.Services.AddAuthorization();
 
+            builder.Services.AddAuthorization();
+            builder.Services.AddCascadingAuthenticationState();
+
+            builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CorporateChat", "DataProtection-Keys")))
+    .SetApplicationName("CorporateChat");
 
             var app = builder.Build();
 
@@ -84,11 +113,19 @@ namespace CorparateChat
 
             app.UseAntiforgery();
 
-            await using (var scope = app.Services.CreateAsyncScope())
+            // Ensure database is created at startup (non-blocking check)
+            try
             {
+                await using var scope = app.Services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
-                var options = db.Database.GetDbConnection().ConnectionString;
-                await db.Database.EnsureCreatedAsync();
+                if (!await db.Database.CanConnectAsync())
+                {
+                    await db.Database.EnsureCreatedAsync();
+                }
+            }
+            catch
+            {
+                // Database creation failed - will be retried on first request
             }
 
             app.UseAuthentication();
@@ -97,7 +134,8 @@ namespace CorparateChat
             app.MapPost("/api/auth/register", async Task<IResult> (
                 RegisterRequest request,
                 ChatDbContext db,
-                IPasswordHasher<UserEntity> passwordHasher) =>
+                IPasswordHasher<UserEntity> passwordHasher,
+                HttpContext context) =>
             {
                 var username = request.Username?.Trim();
                 var displayName = request.DisplayName?.Trim();
@@ -122,7 +160,15 @@ namespace CorparateChat
                 db.Users.Add(user);
                 await db.SaveChangesAsync();
 
-                return Results.Ok(new User(user.Id, user.Username, user.DisplayName));
+                var claims = new[]
+                {
+                    new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                    new Claim(ClaimTypes.Name, user.Username),
+                    new Claim("display_name", user.DisplayName)
+                };
+                var token = CreateJwtToken(claims);
+
+                return Results.Ok(new { user = new User(user.Id, user.Username, user.DisplayName), token });
             }).AllowAnonymous();
 
             app.MapPost("/api/auth/login", async Task<IResult> (
@@ -135,33 +181,26 @@ namespace CorparateChat
                 if (string.IsNullOrWhiteSpace(normalizedUsername))
                     return Results.Unauthorized();
 
-                var user = await db.Users.SingleOrDefaultAsync(entity => entity.NormalizedUsername == normalizedUsername);
+                var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(entity => entity.NormalizedUsername == normalizedUsername);
                 if (user is null || passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password ?? "")
                     == PasswordVerificationResult.Failed)
                     return Results.Unauthorized();
 
                 var claims = new[]
-                {
+        {
         new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
         new Claim(ClaimTypes.Name, user.Username),
         new Claim("display_name", user.DisplayName)
     };
-                var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-                await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+                var token = CreateJwtToken(claims);
 
-                return Results.Ok(new User(user.Id, user.Username, user.DisplayName));
-            }).AllowAnonymous();
-
-            app.MapPost("/api/auth/logout", async (HttpContext context) =>
-            {
-                await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-                return Results.Ok();
+                return Results.Ok(new { user = new User(user.Id, user.Username, user.DisplayName), token });
             }).AllowAnonymous();
 
             app.MapGet("/api/auth/me", async Task<IResult> (ClaimsPrincipal principal, ChatDbContext db) =>
             {
                 var userId = GetUserId(principal);
-                var user = await db.Users.FindAsync(userId);
+                var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x=>x.Id == userId);
                 return user is null
                     ? Results.Unauthorized()
                     : Results.Ok(new User(user.Id, user.Username, user.DisplayName));
@@ -248,6 +287,17 @@ namespace CorparateChat
 
         static int GetUserId(ClaimsPrincipal principal) =>
         int.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+        static string CreateJwtToken(Claim[] claims)
+        {
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(File.ReadAllText(Path.Combine(_keysPath, "jwt-key.txt"))));
+            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+            var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
+                signingCredentials: creds,
+                expires: DateTime.UtcNow.AddDays(30),
+                claims: claims);
+            return new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(token);
+        }
 
         internal record RegisterRequest(string? Username, string? DisplayName, string? Password);
         internal record LoginRequest(string? Username, string? Password);

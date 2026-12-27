@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Http;
 using System.Net.Http.Json;
 using CorparateChat.Client.Models;
 
@@ -7,7 +8,7 @@ public class ApiChatService : IChatService
 {
     private readonly HttpClient _http;
 
-    public ApiChatService(HttpClient http) => _http = http;
+    public ApiChatService(IHttpClientFactory factory) => _http = factory.CreateClient("Server");
 
     public async Task<IReadOnlyList<ChatMessage>> GetHistoryAsync(int userId)
     {

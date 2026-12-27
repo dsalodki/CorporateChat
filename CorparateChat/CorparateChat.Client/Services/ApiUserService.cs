@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Http;
 using System.Net.Http.Json;
 using CorparateChat.Client.Models;
 
@@ -7,7 +8,7 @@ public class ApiUserService : IUserService
 {
     private readonly HttpClient _http;
 
-    public ApiUserService(HttpClient http) => _http = http;
+    public ApiUserService(IHttpClientFactory factory) => _http = factory.CreateClient("Server");
 
     public async Task<IReadOnlyList<ChatUser>> GetUsersAsync()
     {

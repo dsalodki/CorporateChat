@@ -9,4 +9,5 @@ public interface IAuthService
     Task LogoutAsync();
     Task<User?> GetCurrentUserAsync();
     bool IsAuthenticated();
+    Task<string?> GetTokenAsync();
 }

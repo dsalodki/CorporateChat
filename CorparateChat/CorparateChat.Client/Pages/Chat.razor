@@ -9,10 +9,13 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
+@implements IAsyncDisposable
 
-<MudContainer MaxWidth="MaxWidth.Medium" Class="pa-0" Style="height:calc(100vh - 64px);">
-    <MudPaper Class="d-flex flex-column" Style="height:100%;" Elevation="0" Square="true">
+@code {
+    private DotNetObjectReference<Chat>? _dotNetRef;
+}
 
+<div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto 1fr auto;">
         <div class="pa-2 d-flex align-center" style="gap:8px;">
             <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("/"))" />
             @if (_user is not null)
@@ -26,9 +29,14 @@
                 </div>
             }
         </div>
-        <MudDivider />
 
-        <div class="chat-messages" @ref="_container">
+        <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
+        <MudProgressLinear Color="Color.Primary" Indeterminate="@_loadingMore" Style="height:3px; margin:0;" />
+        <div class="chat-messages" @ref="_container" Style="padding:0;">
+            @if (_loadingMore)
+            {
+                <MudProgressLinear Color="Color.Primary" Indeterminate="true" Style="height:3px;" />
+            }
             @foreach (var m in _messages)
             {
                 <div class="msg-row @(m.IsMine ? "me" : "")">
@@ -48,7 +56,7 @@
             }
         </div>
 
-        <MudDivider />
+        <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
         <div class="pa-3 d-flex align-center" style="gap:8px;">
             <MudTextField @bind-Value="_input" T="string" Variant="Variant.Outlined" Margin="Margin.Dense"
                           Placeholder="Введите сообщение..." Immediate="true"
@@ -56,8 +64,7 @@
             <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
                            Disabled="@(string.IsNullOrWhiteSpace(_input))" OnClick="SendAsync" />
         </div>
-    </MudPaper>
-</MudContainer>
+</div>
 
 @code {
     [Parameter] public int UserId { get; set; }
@@ -66,6 +73,9 @@
     private List<ChatMessage> _messages = new();
     private string _input = "";
     private bool _typing;
+    private bool _loadingMore;
+    private int _skip = 0;
+    private const int PageSize = 100;
     private ElementReference _container;
 
     protected override async Task OnParametersSetAsync()
@@ -77,13 +87,64 @@
         }
         _user = await UserService.GetUserAsync(UserId);
         if (_user is null) { Nav.NavigateTo("/"); return; }
-        _messages = (await ChatService.GetHistoryAsync(UserId)).ToList();
+        await LoadMessagesAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) await JS.InvokeVoidAsync("scrollToBottom", _container);
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("scrollToBottom", _container);
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("setupScrollListener", _container, _dotNetRef);
+        }
     }
+
+    [JSInvokable]
+    public async Task HandleScrollAsync()
+    {
+        if (_loadingMore) return;
+        _loadingMore = true;
+        StateHasChanged();
+        try
+        {
+            var (messages, hasMore) = await ChatService.GetHistoryPagedAsync(UserId, _skip, PageSize);
+            messages = messages.Reverse().ToList();
+            if (messages.Count > 0)
+            {
+                _messages.InsertRange(0, messages);
+                _skip += PageSize;
+                await JS.InvokeVoidAsync("scrollToBottom", _container);
+            }
+        }
+        finally
+        {
+            _loadingMore = false;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _dotNetRef?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    private async Task LoadMessagesAsync()
+    {
+        var (messages, hasMore) = await ChatService.GetHistoryPagedAsync(UserId, _skip, PageSize);
+        messages = messages.Reverse().ToList();
+        if (_skip == 0)
+        {
+            _messages = messages.ToList();
+        }
+        else
+        {
+            _messages.InsertRange(0, messages);
+        }
+        _skip += PageSize;
+    }
+
+
 
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
@@ -117,7 +178,7 @@
     private async Task ScrollAsync()
     {
         StateHasChanged();
-        await Task.Delay(30);
+        await Task.Delay(50);
         await JS.InvokeVoidAsync("scrollToBottom", _container);
     }
 }

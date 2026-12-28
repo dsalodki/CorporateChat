@@ -5,8 +5,10 @@ using CorporateChat.Server.Data;
 using CorporateChat.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MudBlazor.Services;
@@ -229,18 +231,24 @@ namespace CorparateChat
             app.MapGet("/api/messages/{recipientId:int}", async Task<IResult> (
                 int recipientId,
                 ClaimsPrincipal principal,
-                ChatDbContext db) =>
+                ChatDbContext db,
+                int skip = 0,
+                int take = 100) =>
             {
                 var currentUserId = GetUserId(principal);
                 if (!await db.Users.AnyAsync(user => user.Id == recipientId && user.Id != currentUserId))
                     return Results.NotFound();
 
-                var messages = await db.Messages
+                var query = db.Messages
                     .Where(message =>
                         (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
                         (message.SenderId == recipientId && message.RecipientId == currentUserId))
-                    .OrderBy(message => message.SentAt)
-                    .ThenBy(message => message.Id)
+                    .OrderByDescending(message => message.SentAt)
+                    .ThenByDescending(message => message.Id)
+                    .Skip(skip)
+                    .Take(take);
+
+                var messages = await query
                     .Select(message => new ChatMessage(
                         message.SenderId == currentUserId ? "Вы" : message.Sender.DisplayName,
                         message.Text,
@@ -248,7 +256,12 @@ namespace CorparateChat
                         message.SenderId == currentUserId))
                     .ToListAsync();
 
-                return Results.Ok(messages);
+                var total = await db.Messages
+                    .CountAsync(message =>
+                        (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
+                        (message.SenderId == recipientId && message.RecipientId == currentUserId));
+
+                return Results.Ok(new { messages, hasMore = skip + messages.Count < total });
             }).RequireAuthorization();
 
             app.MapPost("/api/messages", async Task<IResult> (

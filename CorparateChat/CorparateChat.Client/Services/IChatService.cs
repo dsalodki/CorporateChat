@@ -4,6 +4,6 @@ namespace CorporateChat.Services;
 
 public interface IChatService
 {
-    Task<IReadOnlyList<ChatMessage>> GetHistoryAsync(int userId);
+    Task<(IReadOnlyList<ChatMessage> Messages, bool HasMore)> GetHistoryPagedAsync(int userId, int skip, int take);
     Task<ChatMessage> SendAsync(int userId, string text);
 }

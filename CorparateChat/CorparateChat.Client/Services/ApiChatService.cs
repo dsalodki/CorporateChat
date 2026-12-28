@@ -10,12 +10,13 @@ public class ApiChatService : IChatService
 
     public ApiChatService(IHttpClientFactory factory) => _http = factory.CreateClient("Server");
 
-    public async Task<IReadOnlyList<ChatMessage>> GetHistoryAsync(int userId)
+    public async Task<(IReadOnlyList<ChatMessage> Messages, bool HasMore)> GetHistoryPagedAsync(int userId, int skip, int take)
     {
-        using var response = await _http.GetAsync($"api/messages/{userId}");
+        using var response = await _http.GetAsync($"api/messages/{userId}?skip={skip}&take={take}");
         await EnsureSuccessAsync(response);
-        return await response.Content.ReadFromJsonAsync<List<ChatMessage>>()
-            ?? throw new InvalidOperationException("Сервер вернул пустую историю сообщений.");
+        var result = await response.Content.ReadFromJsonAsync<PagedMessages>()
+            ?? throw new InvalidOperationException("Сервер вернул пустой ответ.");
+        return (result.Messages, result.HasMore);
     }
 
     public async Task<ChatMessage> SendAsync(int userId, string text)
@@ -35,3 +36,5 @@ public class ApiChatService : IChatService
         throw new InvalidOperationException(error?.Message ?? "Не удалось выполнить запрос к серверу.");
     }
 }
+
+internal record PagedMessages(List<ChatMessage> Messages, bool HasMore);

@@ -6,4 +6,6 @@ public interface IChatService
 {
     Task<(IReadOnlyList<ChatMessage> Messages, bool HasMore)> GetHistoryPagedAsync(int userId, int skip, int take);
     Task<ChatMessage> SendAsync(int userId, string text);
+    Task<ChatMessage> EditAsync(long messageId, string text);
+    Task DeleteAsync(long messageId);
 }

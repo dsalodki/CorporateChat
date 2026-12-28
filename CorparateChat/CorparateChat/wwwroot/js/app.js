@@ -34,3 +34,42 @@ window.adjustScrollAfterTopLoad = (element, oldScrollHeight, oldScrollTop) => {
     const heightDiff = newScrollHeight - oldScrollHeight;
     element.scrollTop = oldScrollTop + heightDiff;
 };
+
+let _contextMenuHandler = null;
+
+window.setupContextMenu = (dotNetRef) => {
+    if (!dotNetRef) return;
+    if (_contextMenuHandler) {
+        document.body.removeEventListener('contextmenu', _contextMenuHandler);
+    }
+    _contextMenuHandler = async (e) => {
+        const bubble = e.target.closest('.msg-bubble--context');
+        if (!bubble) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const messageId = bubble.getAttribute('data-message-id');
+        const x = e.clientX;
+        const y = e.clientY;
+        await dotNetRef.invokeMethodAsync('HandleContextMenuAsync', messageId?.toString() ?? '0', x, y);
+    };
+    document.body.addEventListener('contextmenu', _contextMenuHandler);
+};
+
+window.setupContextMenuClicks = (dotNetRef) => {
+    if (!dotNetRef) return;
+    document.body.addEventListener('click', async (e) => {
+        const item = e.target.closest('.context-menu-item');
+        if (!item) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const action = item.getAttribute('data-action');
+        await dotNetRef.invokeMethodAsync('HandleContextMenuClickAsync', action);
+    });
+};
+
+window.hideContextMenu = () => {
+    const menu = document.querySelector('.context-menu');
+    if (menu) {
+        menu.remove();
+    }
+};

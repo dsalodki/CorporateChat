@@ -2,7 +2,7 @@ namespace CorporateChat.Server.Data;
 
 public class ChatMessageEntity
 {
-    public int Id { get; set; }
+    public long Id { get; set; }
     public int SenderId { get; set; }
     public UserEntity Sender { get; set; } = null!;
     public int RecipientId { get; set; }

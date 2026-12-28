@@ -33,8 +33,23 @@
         <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
         <MudProgressLinear Color="Color.Primary" Indeterminate="@_loadingMore" Style="height:3px; margin:0;" />
         <div class="chat-messages" @ref="_container" Style="padding:0;">
+            @{
+                DateTime? lastDate = null;
+            }
             @foreach (var m in _messages)
             {
+                var msgDate = m.Time.Date;
+                if (msgDate != lastDate)
+                {
+                    lastDate = msgDate;
+                    <div class="date-separator" Style="text-align:center; padding:8px 0;">
+                        <MudText Typo="Typo.caption" Color="Color.Default" Style="background:var(--mud-palette-hover); display:inline-block; padding:2px 12px; border-radius:12px;">
+                            @(msgDate == DateTime.Today ? "Сегодня" :
+                              msgDate == DateTime.Today.AddDays(-1) ? "Вчера" :
+                              msgDate.ToString("dd MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("ru-RU")))
+                        </MudText>
+                    </div>
+                }
                 <div class="msg-row @(m.IsMine ? "me" : "")">
                     <div class="msg-bubble mud-elevation-1"
                          style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
@@ -117,7 +132,6 @@
             {
                 _messages.InsertRange(0, messages);
                 _skip += PageSize;
-                StateHasChanged();
                 // Wait for DOM to update, then adjust scroll
                 await Task.Delay(50);
                 await JS.InvokeVoidAsync("adjustScrollAfterTopLoad", _container, oldScrollHeight, oldScrollTop);
@@ -127,6 +141,7 @@
         {
             _loadingMore = false;
         }
+        StateHasChanged();
     }
 
     private record ScrollArgs(double oldScrollHeight, double oldScrollTop);

@@ -33,10 +33,6 @@
         <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
         <MudProgressLinear Color="Color.Primary" Indeterminate="@_loadingMore" Style="height:3px; margin:0;" />
         <div class="chat-messages" @ref="_container" Style="padding:0;">
-            @if (_loadingMore)
-            {
-                <MudProgressLinear Color="Color.Primary" Indeterminate="true" Style="height:3px;" />
-            }
             @foreach (var m in _messages)
             {
                 <div class="msg-row @(m.IsMine ? "me" : "")">
@@ -88,33 +84,43 @@
         _user = await UserService.GetUserAsync(UserId);
         if (_user is null) { Nav.NavigateTo("/"); return; }
         await LoadMessagesAsync();
+        // Scroll to bottom after initial load
+        StateHasChanged();
+        await Task.Delay(50);
+        await JS.InvokeVoidAsync("scrollToBottomAfterRender", _container);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
-            await JS.InvokeVoidAsync("scrollToBottom", _container);
             _dotNetRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("setupScrollListener", _container, _dotNetRef);
         }
     }
 
     [JSInvokable]
-    public async Task HandleScrollAsync()
+    public async Task HandleScrollAsync(string argsJson)
     {
         if (_loadingMore) return;
         _loadingMore = true;
-        StateHasChanged();
         try
         {
+            var args = System.Text.Json.JsonSerializer.Deserialize<ScrollArgs>(argsJson);
+            var oldScrollHeight = args.oldScrollHeight;
+            var oldScrollTop = args.oldScrollTop;
+
             var (messages, hasMore) = await ChatService.GetHistoryPagedAsync(UserId, _skip, PageSize);
+            // Server returns newest-first, reverse to chronological
             messages = messages.Reverse().ToList();
             if (messages.Count > 0)
             {
                 _messages.InsertRange(0, messages);
                 _skip += PageSize;
-                await JS.InvokeVoidAsync("scrollToBottom", _container);
+                StateHasChanged();
+                // Wait for DOM to update, then adjust scroll
+                await Task.Delay(50);
+                await JS.InvokeVoidAsync("adjustScrollAfterTopLoad", _container, oldScrollHeight, oldScrollTop);
             }
         }
         finally
@@ -122,6 +128,8 @@
             _loadingMore = false;
         }
     }
+
+    private record ScrollArgs(double oldScrollHeight, double oldScrollTop);
 
     public ValueTask DisposeAsync()
     {

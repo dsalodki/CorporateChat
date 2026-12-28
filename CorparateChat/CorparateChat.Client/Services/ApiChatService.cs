@@ -27,6 +27,22 @@ public class ApiChatService : IChatService
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ на отправку сообщения.");
     }
 
+    public async Task<ChatMessage> EditAsync(long messageId, string text)
+    {
+        using var response = await _http.PutAsJsonAsync($"api/messages/{messageId}", new { Text = text });
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<ChatMessage>()
+            ?? throw new InvalidOperationException("Сервер вернул пустой ответ при редактировании сообщения.");
+    }
+
+    public async Task DeleteAsync(long messageId)
+    {
+        using var response = await _http.DeleteAsync($"api/messages/{messageId}");
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return;
+        await EnsureSuccessAsync(response);
+    }
+
     private static async Task EnsureSuccessAsync(HttpResponseMessage response)
     {
         if (response.IsSuccessStatusCode)

@@ -250,6 +250,7 @@ namespace CorparateChat
 
                 var messages = await query
                     .Select(message => new ChatMessage(
+                        message.Id,
                         message.SenderId == currentUserId ? "Вы" : message.Sender.DisplayName,
                         message.Text,
                         message.SentAt,
@@ -287,7 +288,46 @@ namespace CorparateChat
                 db.Messages.Add(message);
                 await db.SaveChangesAsync();
 
-                return Results.Ok(new ChatMessage("Вы", message.Text, message.SentAt, true));
+                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true));
+            }).RequireAuthorization();
+
+            app.MapPut("/api/messages/{id:int}", async Task<IResult> (
+                int id,
+                EditMessageRequest request,
+                ClaimsPrincipal principal,
+                ChatDbContext db) =>
+            {
+                var currentUserId = GetUserId(principal);
+                var text = request.Text?.Trim();
+                if (string.IsNullOrWhiteSpace(text) || text.Length > 4000)
+                    return Results.BadRequest(new ApiError("Сообщение должно содержать от 1 до 4000 символов."));
+
+                var message = await db.Messages
+                    .FirstOrDefaultAsync(m => m.Id == id && m.SenderId == currentUserId);
+                if (message is null)
+                    return Results.NotFound(new ApiError("Сообщение не найдено или у вас нет прав на его редактирование."));
+
+                message.Text = text;
+                await db.SaveChangesAsync();
+
+                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true));
+            }).RequireAuthorization();
+
+            app.MapDelete("/api/messages/{id:int}", async Task<IResult> (
+                int id,
+                ClaimsPrincipal principal,
+                ChatDbContext db) =>
+            {
+                var currentUserId = GetUserId(principal);
+                var message = await db.Messages
+                    .FirstOrDefaultAsync(m => m.Id == id && m.SenderId == currentUserId);
+                if (message is null)
+                    return Results.NotFound(new ApiError("Сообщение не найдено или у вас нет прав на его удаление."));
+
+                db.Messages.Remove(message);
+                await db.SaveChangesAsync();
+
+                return Results.Ok();
             }).RequireAuthorization();
 
             app.MapStaticAssets();
@@ -315,5 +355,6 @@ namespace CorparateChat
         internal record RegisterRequest(string? Username, string? DisplayName, string? Password);
         internal record LoginRequest(string? Username, string? Password);
         internal record SendMessageRequest(int RecipientId, string? Text);
+        internal record EditMessageRequest(string? Text);
     }
 }

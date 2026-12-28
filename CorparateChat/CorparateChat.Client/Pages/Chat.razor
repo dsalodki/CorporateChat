@@ -15,7 +15,8 @@
     private DotNetObjectReference<Chat>? _dotNetRef;
 }
 
-<div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto 1fr auto;">
+<div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto 1fr auto;"
+     @onclick="OnContainerClick">
         <div class="pa-2 d-flex align-center" style="gap:8px;">
             <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("/"))" />
             @if (_user is not null)
@@ -51,14 +52,47 @@
                     </div>
                 }
                 <div class="msg-row @(m.IsMine ? "me" : "")">
-                    <div class="msg-bubble mud-elevation-1"
-                         style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
-                        color:@(m.IsMine ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-primary)")">
-                        @m.Text
-                        <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right;">
-                            @m.Time.ToString("HH:mm")
-                        </MudText>
-                    </div>
+                    @if (m.IsMine && _editingId == m.Id)
+                    {
+                        <div class="msg-bubble mud-elevation-1"
+                             style="background:var(--mud-palette-surface); color:var(--mud-palette-text-primary); max-width:80%;">
+                            <MudTextField @bind-Value="_editText" T="string" Variant="Variant.Text"
+                                          Dense="true" Rows="1" MaxRows="6"
+                                          OnKeyDown="OnEditKeyDown"
+                                          Style="margin:4px;" />
+                            <div class="d-flex justify-end" style="gap:4px; padding:0 4px 4px;">
+                                <MudIconButton Icon="@Icons.Material.Filled.Check" Size="Size.Small"
+                                               Color="Color.Primary" OnClick="SaveEditAsync" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                                               Color="Color.Error" OnClick="CancelEditAsync" />
+                            </div>
+                        </div>
+                    }
+                    else if (_deleteConfirmId == m.Id)
+                    {
+                        <div class="msg-bubble mud-elevation-1"
+                             style="background:var(--mud-palette-error-container); color:var(--mud-palette-error); max-width:80%;">
+                            <MudText Typo="Typo.body2">Удалить это сообщение?</MudText>
+                            <div class="d-flex justify-end" style="gap:4px; padding:4px 0 0;">
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Default"
+                                           OnClick="CancelDeleteAsync">Отмена</MudButton>
+                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error"
+                                           OnClick="ConfirmDeleteAsync">Удалить</MudButton>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="msg-bubble mud-elevation-1 msg-bubble--context"
+                             data-message-id="@m.Id"
+                             style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
+                            color:@(m.IsMine ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-primary)")">
+                            @m.Text
+                            <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right;">
+                                @m.Time.ToString("HH:mm")
+                            </MudText>
+                        </div>
+                    }
                 </div>
             }
             @if (_typing)
@@ -75,6 +109,19 @@
             <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
                            Disabled="@(string.IsNullOrWhiteSpace(_input))" OnClick="SendAsync" />
         </div>
+
+        @if (_contextMessageId is not null)
+        {
+            <div class="context-menu mud-paper mud-paper-elevation-3"
+                 style="left:@(_contextX.ToString())px; top:@(_contextY.ToString())px; min-width:180px; border-radius:4px; overflow:hidden;">
+                <div class="context-menu-item" @onclick="OnContextMenuEditAsync" style="cursor:pointer;">
+                    <MudIcon Icon="@Icons.Material.Filled.Edit" Style="margin-right:8px;" />Редактировать
+                </div>
+                <div class="context-menu-item" @onclick="OnContextMenuDeleteAsync" style="cursor:pointer;">
+                    <MudIcon Icon="@Icons.Material.Filled.Delete" Style="margin-right:8px;" />Удалить
+                </div>
+            </div>
+        }
 </div>
 
 @code {
@@ -88,6 +135,18 @@
     private int _skip = 0;
     private const int PageSize = 100;
     private ElementReference _container;
+
+    // Editing
+    private long? _editingId;
+    private string _editText = "";
+
+    // Context menu
+    private long? _contextMessageId;
+    private double _contextX = 0;
+    private double _contextY = 0;
+
+    // Deleting
+    private long? _deleteConfirmId;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -111,6 +170,7 @@
         {
             _dotNetRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("setupScrollListener", _container, _dotNetRef);
+            await JS.InvokeVoidAsync("setupContextMenu", _dotNetRef);
         }
     }
 
@@ -141,6 +201,19 @@
         {
             _loadingMore = false;
         }
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task HandleContextMenuAsync(string messageId, double x, double y)
+    {
+        var msgId = long.Parse(messageId);
+        var msg = _messages.FirstOrDefault(m => m.Id == msgId);
+        if (msg is null || !msg.IsMine) return;
+
+        _contextMessageId = msgId;
+        _contextX = x;
+        _contextY = y;
         StateHasChanged();
     }
 
@@ -204,4 +277,144 @@
         await Task.Delay(50);
         await JS.InvokeVoidAsync("scrollToBottom", _container);
     }
+
+    private void StartEditAsync(ChatMessage message)
+    {
+        _editingId = message.Id;
+        _editText = message.Text;
+        StateHasChanged();
+    }
+
+    private async Task SaveEditAsync()
+    {
+        var text = _editText?.Trim();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var id = _editingId.Value;
+        var msg = _messages.FirstOrDefault(m => m.Id == id);
+        if (msg is null) return;
+
+        try
+        {
+            await ChatService.EditAsync(id, text);
+            // Update local message
+            var idx = _messages.IndexOf(msg);
+            if (idx >= 0)
+            {
+                _messages[idx] = new ChatMessage(msg.Id, msg.Author, text, msg.Time, msg.IsMine);
+            }
+            Snackbar.Add("Сообщение отредактировано", Severity.Info);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _editingId = null;
+            _editText = "";
+        }
+    }
+
+    private void CancelEditAsync()
+    {
+        _editingId = null;
+        _editText = "";
+        StateHasChanged();
+    }
+
+    private void OnEditKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            _ = SaveEditAsync();
+        }
+    }
+
+    private void CloseContextMenu()
+    {
+        _contextMessageId = null;
+        StateHasChanged();
+    }
+
+    private void OpenContextMenu()
+    {
+        // MudMenu opens automatically when its activator is clicked
+    }
+
+    private void OnContainerClick()
+    {
+        CloseContextMenu();
+    }
+
+    private void DeleteMessageAsync(ChatMessage message)
+    {
+        _deleteConfirmId = message.Id;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_deleteConfirmId is null) return;
+
+        var msg = _messages.FirstOrDefault(m => m.Id == _deleteConfirmId);
+        if (msg is null) return;
+
+        try
+        {
+            await ChatService.DeleteAsync(msg.Id);
+            _messages.Remove(msg);
+            Snackbar.Add("Сообщение удалено", Severity.Info);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _deleteConfirmId = null;
+        }
+        StateHasChanged();
+    }
+
+    private void CancelDeleteAsync()
+    {
+        _deleteConfirmId = null;
+        StateHasChanged();
+    }
+
+    private async Task OnContextMenuEditAsync()
+    {
+        var id = _contextMessageId;
+        var msg = _messages.FirstOrDefault(m => m.Id == id);
+        if (msg is not null) StartEditAsync(msg);
+    }
+
+    private async Task OnContextMenuDeleteAsync()
+    {
+        var id = _contextMessageId;
+        var msg = _messages.FirstOrDefault(m => m.Id == id);
+        if (msg is not null) DeleteMessageAsync(msg);
+    }
 }
+
+<style>
+.msg-row {
+    display: flex;
+    padding: 4px 12px;
+}
+.msg-row.me {
+    justify-content: flex-end;
+}
+.msg-bubble {
+    max-width: 80%;
+    border-radius: 12px;
+    padding: 8px 12px;
+    position: relative;
+}
+
+.context-menu {
+    position: fixed;
+    z-index: 10001;
+}
+</style>

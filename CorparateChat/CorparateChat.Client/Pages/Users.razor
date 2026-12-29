@@ -10,7 +10,15 @@
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="pa-4">
     <div class="d-flex align-center justify-space-between mb-3">
-        <MudText Typo="Typo.h5">Сотрудники</MudText>
+        <div class="d-flex align-center" style="gap:12px;">
+            <MudText Typo="Typo.h5">Сотрудники</MudText>
+            @if (_currentUser is not null)
+            {
+                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Elevation="1">
+                    @(_currentUser.DisplayName)
+                </MudChip>
+            }
+        </div>
         <MudButton Variant="Variant.Text" Color="Color.Error"
                    OnClick="LogoutAsync" StartIcon="@Icons.Material.Filled.ExitToApp">
             Выйти
@@ -53,6 +61,7 @@
 
 @code {
     private IReadOnlyList<ChatUser>? _users;
+    private User? _currentUser;
     private string _search = "";
 
     private IEnumerable<ChatUser> Filtered =>
@@ -61,7 +70,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (await Auth.GetCurrentUserAsync() is null)
+        _currentUser = await Auth.GetCurrentUserAsync();
+        if (_currentUser is null)
         {
             Nav.NavigateTo("/login");
             return;

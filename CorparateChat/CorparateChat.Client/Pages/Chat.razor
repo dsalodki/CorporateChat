@@ -7,6 +7,7 @@
 @inject IUserService UserService
 @inject IAuthService Auth
 @inject ISignalRChatService SignalRChat
+@inject IPresenceClientService PresenceService
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -158,6 +159,8 @@
         var token = await Auth.GetTokenAsync();
         if (!string.IsNullOrEmpty(token))
         {
+            PresenceService.UserStatusChanged += OnUserStatusChanged;
+            await PresenceService.ConnectAsync(token);
             await SignalRChat.ConnectAsync(token);
         }
     }
@@ -245,13 +248,29 @@
         });
     }
 
+    private async Task OnUserStatusChanged(string userId, bool isOnline)
+    {
+        if (!int.TryParse(userId, out var userIdInt) || userIdInt != UserId) return;
+
+        await InvokeAsync(() =>
+        {
+            if (_user is not null)
+            {
+                _user = new ChatUser(_user.Id, _user.Name, _user.Position, isOnline);
+                StateHasChanged();
+            }
+        });
+    }
+
     public async ValueTask DisposeAsync()
     {
         _dotNetRef?.Dispose();
         SignalRChat.OnMessageReceived -= OnSignalRMessageReceived;
         SignalRChat.OnMessageEdited -= OnSignalRMessageEdited;
         SignalRChat.OnMessageDeleted -= OnSignalRMessageDeleted;
+        PresenceService.UserStatusChanged -= OnUserStatusChanged;
         await SignalRChat.DisconnectAsync();
+        await PresenceService.DisconnectAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

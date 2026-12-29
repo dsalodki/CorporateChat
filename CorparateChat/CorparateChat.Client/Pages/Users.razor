@@ -110,6 +110,6 @@
     public async ValueTask DisposeAsync()
     {
         PresenceService.UserStatusChanged -= OnUserStatusChanged;
-        await PresenceService.DisconnectAsync();
+        // Не отключаемся — сервис синглтон, соединение живёт весь срок работы приложения
     }
 }

@@ -16,6 +16,16 @@ public interface IPresenceService
     void UserDisconnected(string userId, string connectionId);
 
     /// <summary>
+    /// Записывает heartbeat от пользователя.
+    /// </summary>
+    void RecordHeartbeat(string userId, string connectionId);
+
+    /// <summary>
+    /// Удаляет соединения без heartbeat в течение таймаута.
+    /// </summary>
+    void RemoveStaleConnections();
+
+    /// <summary>
     /// Проверяет, онлайн ли пользователь (имеет хотя бы одно соединение).
     /// </summary>
     bool IsOnline(string userId);

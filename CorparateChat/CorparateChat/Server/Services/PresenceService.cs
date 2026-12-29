@@ -8,8 +8,13 @@ namespace CorparateChat.Server.Services;
 /// </summary>
 public class PresenceService : IPresenceService
 {
+    private const int HeartbeatTimeoutSeconds = 15;
+
     // userId -> HashSet<connectionId>
     private readonly ConcurrentDictionary<string, HashSet<string>> _userConnections = new();
+
+    // connectionId -> DateTime of last heartbeat
+    private readonly ConcurrentDictionary<string, DateTime> _heartbeats = new();
 
     // userId -> последний известный статус (для отслеживания переходов)
     private readonly ConcurrentDictionary<string, bool> _userStatuses = new();
@@ -26,6 +31,8 @@ public class PresenceService : IPresenceService
             connections.Add(connectionId);
         }
 
+        _heartbeats[connectionId] = DateTime.UtcNow;
+
         bool isNowOnline = true;
         if (isNowOnline != wasOnline)
         {
@@ -36,6 +43,8 @@ public class PresenceService : IPresenceService
 
     public void UserDisconnected(string userId, string connectionId)
     {
+        _heartbeats.TryRemove(connectionId, out _);
+
         bool wasOnline = IsOnline(userId);
 
         if (_userConnections.TryGetValue(userId, out var connections))
@@ -55,6 +64,72 @@ public class PresenceService : IPresenceService
         {
             _userStatuses[userId] = false;
             StatusChanged?.Invoke(userId, false);
+        }
+    }
+
+    public void RecordHeartbeat(string userId, string connectionId)
+    {
+        _heartbeats[connectionId] = DateTime.UtcNow;
+
+        // Если пользователь был "потерян", возвращаем его онлайн
+        bool wasOnline = IsOnline(userId);
+        if (!wasOnline)
+        {
+            var connections = _userConnections.GetOrAdd(userId, _ => new HashSet<string>());
+            lock (connections)
+            {
+                if (!connections.Contains(connectionId))
+                {
+                    connections.Add(connectionId);
+                }
+            }
+
+            bool isNowOnline = IsOnline(userId);
+            if (isNowOnline)
+            {
+                _userStatuses[userId] = true;
+                StatusChanged?.Invoke(userId, true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Удаляет соединения, которые не присылали heartbeat в течение таймаута.
+    /// Вызывается из фоновой задачи.
+    /// </summary>
+    public void RemoveStaleConnections()
+    {
+        var cutoff = DateTime.UtcNow.AddSeconds(-HeartbeatTimeoutSeconds);
+        var staleConnections = new List<string>();
+
+        foreach (var kvp in _heartbeats)
+        {
+            if (kvp.Value < cutoff)
+            {
+                staleConnections.Add(kvp.Key);
+            }
+        }
+
+        foreach (var connectionId in staleConnections)
+        {
+            // Найти userId по connectionId
+            string? userId = null;
+            foreach (var userKvp in _userConnections)
+            {
+                lock (userKvp.Value)
+                {
+                    if (userKvp.Value.Contains(connectionId))
+                    {
+                        userId = userKvp.Key;
+                        break;
+                    }
+                }
+            }
+
+            if (userId is not null)
+            {
+                UserDisconnected(userId, connectionId);
+            }
         }
     }
 

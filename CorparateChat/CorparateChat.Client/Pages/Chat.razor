@@ -270,7 +270,7 @@
         SignalRChat.OnMessageDeleted -= OnSignalRMessageDeleted;
         PresenceService.UserStatusChanged -= OnUserStatusChanged;
         await SignalRChat.DisconnectAsync();
-        await PresenceService.DisconnectAsync();
+        // Не отключаем Presence — сервис синглтон, соединение живёт весь срок работы приложения
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

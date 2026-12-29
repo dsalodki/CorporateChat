@@ -32,6 +32,7 @@ public interface IPresenceClientService : IAsyncDisposable
 public class PresenceClientService : IPresenceClientService
 {
     private HubConnection? _hubConnection;
+    private System.Timers.Timer? _pingTimer;
     private readonly HttpClient _http;
 
     public event Func<string, bool, Task>? UserStatusChanged;
@@ -51,7 +52,6 @@ public class PresenceClientService : IPresenceClientService
             {
                 options.AccessTokenProvider = () => Task.FromResult(token);
             })
-            .WithAutomaticReconnect()
             .Build();
 
         _hubConnection.On<string, bool>("UserStatusChanged", (userId, isOnline) =>
@@ -59,19 +59,29 @@ public class PresenceClientService : IPresenceClientService
             return UserStatusChanged?.Invoke(userId, isOnline);
         });
 
-        _hubConnection.Reconnecting += exception =>
-        {
-            Console.WriteLine($"PresenceHub reconnecting: {exception.Message}");
-            return Task.CompletedTask;
-        };
-
-        _hubConnection.Reconnected += connectionId =>
-        {
-            Console.WriteLine($"PresenceHub reconnected: {connectionId}");
-            return Task.CompletedTask;
-        };
-
         await _hubConnection.StartAsync();
+        StartPingTimer();
+    }
+
+    private void StartPingTimer()
+    {
+        _pingTimer?.Dispose();
+        _pingTimer = new System.Timers.Timer(8000) // ping каждые 8 сек (таймаут сервера 15 сек)
+        {
+            AutoReset = true
+        };
+        _pingTimer.Elapsed += async (_, _) =>
+        {
+            if (_hubConnection?.State == HubConnectionState.Connected)
+            {
+                try
+                {
+                    await _hubConnection.InvokeAsync("PingAsync");
+                }
+                catch { /* Ignore ping failures */ }
+            }
+        };
+        _pingTimer.Start();
     }
 
     public async Task<IReadOnlyDictionary<string, bool>> GetOnlineStatusesAsync()
@@ -101,6 +111,7 @@ public class PresenceClientService : IPresenceClientService
 
     public async ValueTask DisposeAsync()
     {
-        await DisconnectAsync();
+        _pingTimer?.Dispose();
+        // Не отключаемся — сервис синглтон, соединение живёт весь срок работы приложения
     }
 }

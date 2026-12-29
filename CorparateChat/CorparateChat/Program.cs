@@ -311,8 +311,8 @@ namespace CorparateChat
                 await db.SaveChangesAsync();
 
                 var sentMessage = new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, request.RecipientId);
-                // Notify the sender (they're viewing the chat)
-                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("ReceiveMessage", sentMessage);
+                //// Notify the sender (they're viewing the chat)
+                //await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("ReceiveMessage", sentMessage);
                 // Notify the recipient (incoming message)
                 var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.RecipientId);
                 var receivedMessage = new ChatMessage(message.Id, recipientUser?.DisplayName ?? "Unknown", message.Text, message.SentAt, false, currentUserId);

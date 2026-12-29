@@ -4,7 +4,9 @@
 @using MudBlazor
 @inject IUserService UserService
 @inject IAuthService Auth
+@inject IPresenceClientService PresenceService
 @inject NavigationManager Nav
+@implements IAsyncDisposable
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="pa-4">
     <div class="d-flex align-center justify-space-between mb-3">
@@ -65,6 +67,26 @@
             return;
         }
         _users = await UserService.GetUsersAsync();
+
+        var token = await Auth.GetTokenAsync();
+        if (!string.IsNullOrEmpty(token))
+        {
+            PresenceService.UserStatusChanged += OnUserStatusChanged;
+            await PresenceService.ConnectAsync(token);
+        }
+    }
+
+    private async Task OnUserStatusChanged(string userId, bool isOnline)
+    {
+        if (!int.TryParse(userId, out var userIdInt)) return;
+
+        await InvokeAsync(() =>
+        {
+            _users = _users?.Select(u => u.Id == userIdInt
+                ? new ChatUser(u.Id, u.Name, u.Position, isOnline)
+                : u).ToList() as IReadOnlyList<ChatUser>;
+            StateHasChanged();
+        });
     }
 
     private void Open(int id) => Nav.NavigateTo($"/chat/{id}");
@@ -73,5 +95,11 @@
     {
         await Auth.LogoutAsync();
         Nav.NavigateTo("/login");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        PresenceService.UserStatusChanged -= OnUserStatusChanged;
+        await PresenceService.DisconnectAsync();
     }
 }

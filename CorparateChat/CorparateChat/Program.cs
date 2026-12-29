@@ -1,6 +1,7 @@
 using CorparateChat.Client.Models;
 using CorparateChat.Components;
 using CorparateChat.Server.Hubs;
+using CorparateChat.Server.Services;
 using CorporateChat.Server.Data;
 using CorporateChat.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -40,6 +41,7 @@ namespace CorparateChat
             builder.Services.AddScoped<IUserService, Server.Services.ServerUserService>();
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddSingleton<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, Server.Services.ServerAuthStateProvider>();
+            builder.Services.AddSingleton<IPresenceClientService, PresenceClientService>();
 
             // Add services to the container.
             builder.Services.AddRazorComponents()
@@ -98,6 +100,7 @@ namespace CorparateChat
     .SetApplicationName("CorporateChat");
 
             builder.Services.AddSignalR();
+            builder.Services.AddSingleton<IPresenceService, PresenceService>();
 
             var app = builder.Build();
 
@@ -211,24 +214,38 @@ namespace CorparateChat
                     : Results.Ok(new User(user.Id, user.Username, user.DisplayName));
             }).RequireAuthorization();
 
-            app.MapGet("/api/users", async (ClaimsPrincipal principal, ChatDbContext db) =>
+            app.MapGet("/api/users", async (ClaimsPrincipal principal, ChatDbContext db, IPresenceService presenceService) =>
             {
                 var currentUserId = GetUserId(principal);
-                return await db.Users
+                var statuses = presenceService.GetAllStatuses();
+                var users = await db.Users
                     .Where(user => user.Id != currentUserId)
                     .OrderBy(user => user.DisplayName)
-                    .Select(user => new ChatUser(user.Id, user.DisplayName, "Сотрудник", false))
+                    .Select(user => new { user.Id, user.DisplayName })
                     .ToListAsync();
+                return users
+                    .Select(u => new ChatUser(
+                        u.Id,
+                        u.DisplayName,
+                        "Сотрудник",
+                        statuses.TryGetValue(u.Id.ToString(), out var online) && online))
+                    .ToList();
             }).RequireAuthorization();
 
-            app.MapGet("/api/users/{id:int}", async Task<IResult> (int id, ClaimsPrincipal principal, ChatDbContext db) =>
+            app.MapGet("/api/users/{id:int}", async Task<IResult> (int id, ClaimsPrincipal principal, ChatDbContext db, IPresenceService presenceService) =>
             {
                 var currentUserId = GetUserId(principal);
+                var statuses = presenceService.GetAllStatuses();
                 var user = await db.Users
                     .Where(entity => entity.Id == id && entity.Id != currentUserId)
-                    .Select(entity => new ChatUser(entity.Id, entity.DisplayName, "Сотрудник", false))
+                    .Select(entity => new { entity.Id, entity.DisplayName })
                     .SingleOrDefaultAsync();
-                return user is null ? Results.NotFound() : Results.Ok(user);
+                if (user is null) return Results.NotFound();
+                return Results.Ok(new ChatUser(
+                    user.Id,
+                    user.DisplayName,
+                    "Сотрудник",
+                    statuses.TryGetValue(user.Id.ToString(), out var online) && online));
             }).RequireAuthorization();
 
             app.MapGet("/api/messages/{recipientId:int}", async Task<IResult> (
@@ -308,7 +325,8 @@ namespace CorparateChat
                 int id,
                 EditMessageRequest request,
                 ClaimsPrincipal principal,
-                ChatDbContext db) =>
+                ChatDbContext db,
+                IHubContext<ChatHub> chatHub) =>
             {
                 var currentUserId = GetUserId(principal);
                 var text = request.Text?.Trim();
@@ -323,13 +341,18 @@ namespace CorparateChat
                 message.Text = text;
                 await db.SaveChangesAsync();
 
+                // Notify both sender and recipient that the message was edited
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageEdited", new { MessageId = id, Text = text, Time = message.SentAt });
+                await chatHub.Clients.Group($"user:{message.RecipientId}").SendAsync("MessageEdited", new { MessageId = id, Text = text, Time = message.SentAt });
+
                 return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, message.RecipientId));
             }).RequireAuthorization();
 
             app.MapDelete("/api/messages/{id:int}", async Task<IResult> (
                 int id,
                 ClaimsPrincipal principal,
-                ChatDbContext db) =>
+                ChatDbContext db,
+                IHubContext<ChatHub> chatHub) =>
             {
                 var currentUserId = GetUserId(principal);
                 var message = await db.Messages
@@ -337,13 +360,19 @@ namespace CorparateChat
                 if (message is null)
                     return Results.NotFound(new ApiError("Сообщение не найдено или у вас нет прав на его удаление."));
 
+                var recipientId = message.RecipientId;
                 db.Messages.Remove(message);
                 await db.SaveChangesAsync();
+
+                // Notify both sender and recipient that the message was deleted
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageDeleted", id);
+                await chatHub.Clients.Group($"user:{recipientId}").SendAsync("MessageDeleted", id);
 
                 return Results.Ok();
             }).RequireAuthorization();
 
             app.MapHub<ChatHub>("/chathub");
+            app.MapHub<PresenceHub>("/presencehub");
 
             app.MapStaticAssets();
             app.MapRazorComponents<App>()

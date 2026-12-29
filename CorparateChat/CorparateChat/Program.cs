@@ -1,6 +1,6 @@
 using CorparateChat.Client.Models;
-using CorparateChat.Client.Pages;
 using CorparateChat.Components;
+using CorparateChat.Server.Hubs;
 using CorporateChat.Server.Data;
 using CorporateChat.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MudBlazor.Services;
@@ -95,6 +96,8 @@ namespace CorparateChat
             builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CorporateChat", "DataProtection-Keys")))
     .SetApplicationName("CorporateChat");
+
+            builder.Services.AddSignalR();
 
             var app = builder.Build();
 
@@ -254,7 +257,8 @@ namespace CorparateChat
                         message.SenderId == currentUserId ? "Вы" : message.Sender.DisplayName,
                         message.Text,
                         message.SentAt,
-                        message.SenderId == currentUserId))
+                        message.SenderId == currentUserId,
+                        message.RecipientId))
                     .ToListAsync();
 
                 var total = await db.Messages
@@ -268,7 +272,8 @@ namespace CorparateChat
             app.MapPost("/api/messages", async Task<IResult> (
                 SendMessageRequest request,
                 ClaimsPrincipal principal,
-                ChatDbContext db) =>
+                ChatDbContext db,
+                IHubContext<ChatHub> chatHub) =>
             {
                 var currentUserId = GetUserId(principal);
                 var text = request.Text?.Trim();
@@ -288,7 +293,15 @@ namespace CorparateChat
                 db.Messages.Add(message);
                 await db.SaveChangesAsync();
 
-                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true));
+                var sentMessage = new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, request.RecipientId);
+                // Notify the sender (they're viewing the chat)
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("ReceiveMessage", sentMessage);
+                // Notify the recipient (incoming message)
+                var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.RecipientId);
+                var receivedMessage = new ChatMessage(message.Id, recipientUser?.DisplayName ?? "Unknown", message.Text, message.SentAt, false, currentUserId);
+                await chatHub.Clients.Group($"user:{request.RecipientId}").SendAsync("ReceiveMessage", receivedMessage);
+
+                return Results.Ok(sentMessage);
             }).RequireAuthorization();
 
             app.MapPut("/api/messages/{id:int}", async Task<IResult> (
@@ -310,7 +323,7 @@ namespace CorparateChat
                 message.Text = text;
                 await db.SaveChangesAsync();
 
-                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true));
+                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, message.RecipientId));
             }).RequireAuthorization();
 
             app.MapDelete("/api/messages/{id:int}", async Task<IResult> (
@@ -329,6 +342,8 @@ namespace CorparateChat
 
                 return Results.Ok();
             }).RequireAuthorization();
+
+            app.MapHub<ChatHub>("/chathub");
 
             app.MapStaticAssets();
             app.MapRazorComponents<App>()

@@ -6,6 +6,7 @@
 @inject IChatService ChatService
 @inject IUserService UserService
 @inject IAuthService Auth
+@inject ISignalRChatService SignalRChat
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -148,6 +149,19 @@
     // Deleting
     private long? _deleteConfirmId;
 
+    protected override async Task OnInitializedAsync()
+    {
+        SignalRChat.OnMessageReceived += OnSignalRMessageReceived;
+        SignalRChat.OnMessageEdited += OnSignalRMessageEdited;
+        SignalRChat.OnMessageDeleted += OnSignalRMessageDeleted;
+
+        var token = await Auth.GetTokenAsync();
+        if (!string.IsNullOrEmpty(token))
+        {
+            await SignalRChat.ConnectAsync(token);
+        }
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         if (await Auth.GetCurrentUserAsync() is null)
@@ -157,11 +171,87 @@
         }
         _user = await UserService.GetUserAsync(UserId);
         if (_user is null) { Nav.NavigateTo("/"); return; }
+
+        // Leave previous chat and join own user group
+        if (SignalRChat.IsConnected)
+        {
+            var me = await Auth.GetCurrentUserAsync();
+            if (me is not null)
+            {
+                await SignalRChat.LeaveChatAsync(me.Id);
+                await SignalRChat.JoinChatAsync(me.Id);
+            }
+        }
+
         await LoadMessagesAsync();
         // Scroll to bottom after initial load
         StateHasChanged();
         await Task.Delay(50);
         await JS.InvokeVoidAsync("scrollToBottomAfterRender", _container);
+    }
+
+    private async Task OnSignalRMessageReceived(ChatMessage message)
+    {
+        // Accept messages for this chat: incoming (RecipientId == UserId) or outgoing (IsMine)
+        if (message.RecipientId != UserId && !message.IsMine)
+            return;
+
+        // Ignore if we already have this message (from the API response)
+        if (_messages.Any(m => m.Id == message.Id))
+            return;
+
+        await InvokeAsync(() =>
+        {
+            _messages.Add(message);
+            return ScrollAsync();
+        });
+     }
+
+    private async Task OnSignalRMessageEdited(long messageId)
+    {
+        await InvokeAsync(async () =>
+        {
+            var msg = _messages.FirstOrDefault(m => m.Id == messageId);
+            if (msg is null) return;
+
+            // Refresh the message from server to get updated text
+            try
+            {
+                var (messages, _) = await ChatService.GetHistoryPagedAsync(UserId, 0, _messages.Count + 10);
+                var refreshed = messages.FirstOrDefault(m => m.Id == messageId);
+                if (refreshed is not null)
+                {
+                    var idx = _messages.IndexOf(msg);
+                    if (idx >= 0)
+                        _messages[idx] = refreshed;
+                }
+            }
+            catch { /* silently ignore */ }
+
+            await ScrollAsync();
+        });
+    }
+
+    private async Task OnSignalRMessageDeleted(long messageId)
+    {
+        await InvokeAsync(async () =>
+        {
+            var msg = _messages.FirstOrDefault(m => m.Id == messageId);
+            if (msg is not null)
+            {
+                _messages.Remove(msg);
+                await ScrollAsync();
+            }
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _dotNetRef?.Dispose();
+        SignalRChat.OnMessageReceived -= OnSignalRMessageReceived;
+        SignalRChat.OnMessageEdited -= OnSignalRMessageEdited;
+        SignalRChat.OnMessageDeleted -= OnSignalRMessageDeleted;
+        await SignalRChat.DisconnectAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -218,12 +308,6 @@
     }
 
     private record ScrollArgs(double oldScrollHeight, double oldScrollTop);
-
-    public ValueTask DisposeAsync()
-    {
-        _dotNetRef?.Dispose();
-        return ValueTask.CompletedTask;
-    }
 
     private async Task LoadMessagesAsync()
     {

@@ -56,7 +56,7 @@ public class ServerFileUploadService
             };
             _db.MessageFiles.Add(fileEntity);
 
-            results.Add(new FileUploadResult(file.FileName, url, file.Length, file.ContentType ?? "application/octet-stream"));
+            results.Add(new FileUploadResult { Id = fileEntity.Id, FileName = file.FileName, Url = url, Size = file.Length, ContentType = file.ContentType ?? "application/octet-stream" });
         }
 
         return results;

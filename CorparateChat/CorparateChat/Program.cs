@@ -292,7 +292,7 @@ namespace CorparateChat
                         message.SentAt,
                         message.SenderId == currentUserId,
                         message.RecipientId,
-                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList() : null))
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null))
                     .ToListAsync();
 
                 return Results.Ok(new { messages });
@@ -327,7 +327,7 @@ namespace CorparateChat
                         message.SentAt,
                         message.SenderId == currentUserId,
                         message.RecipientId,
-                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList() : null))
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null))
                     .ToListAsync();
 
                 var total = await db.Messages
@@ -481,8 +481,9 @@ namespace CorparateChat
                     true,
                     recipientId,
                     savedMessage.Files.Count > 0
-                        ? savedMessage.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList()
+                        ? savedMessage.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
                         : null);
+                logger.LogInformation("[Files] Sent message files: {files}", string.Join(", ", savedMessage.Files.Select(f => $"Id={f.Id}")));
 
                 // Notify the recipient
                 var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == recipientId);
@@ -494,13 +495,78 @@ namespace CorparateChat
                     false,
                     currentUserId,
                     savedMessage.Files.Count > 0
-                        ? savedMessage.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList()
+                        ? savedMessage.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
                         : null);
                 await chatHub.Clients.Group($"user:{recipientId}").SendAsync("ReceiveMessage", receivedMessage);
                 logger.LogInformation("[Files] Notified recipient {recipientId}", recipientId);
 
                 return Results.Ok(sentMessage);
             }).RequireAuthorization();
+
+            // File download endpoint - only sender and recipient of the message can download
+            app.MapGet("/api/files/download/{fileId:long}", async Task<IResult> (
+                long fileId,
+                string? token,
+                IAmazonS3 s3Client,
+                ChatDbContext db,
+                ILogger<Program> logger) =>
+            {
+                // Validate JWT token from query parameter
+                if (string.IsNullOrWhiteSpace(token))
+                    return Results.Unauthorized();
+
+                int currentUserId;
+                try
+                {
+                    var handler = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
+                    var jwtToken = handler.ReadJwtToken(token);
+                    var userIdClaim = jwtToken.Claims.First(c => c.Type == ClaimTypes.NameIdentifier);
+                    currentUserId = int.Parse(userIdClaim.Value);
+                }
+                catch
+                {
+                    return Results.Unauthorized();
+                }
+
+                logger.LogInformation("[Files] Download requested: fileId={fileId}, user={userId}", fileId, currentUserId);
+
+                var fileEntity = await db.MessageFiles
+                    .Include(f => f.Message)
+                    .FirstOrDefaultAsync(f => f.Id == fileId);
+
+                if (fileEntity is null)
+                    return Results.NotFound(new ApiError("Файл не найден."));
+
+                var message = fileEntity.Message;
+                if (message.SenderId != currentUserId && message.RecipientId != currentUserId)
+                    return Results.Forbid();
+
+                logger.LogInformation("[Files] Downloading: fileId={fileId}, storageKey={storageKey}", fileId, fileEntity.StorageKey);
+
+                // Use the configured S3 client to download the file
+                try
+                {
+                    var getRequest = new Amazon.S3.Model.GetObjectRequest
+                    {
+                        BucketName = "files",
+                        Key = fileEntity.StorageKey
+                    };
+
+                    var response = await s3Client.GetObjectAsync(getRequest);
+                    var stream = response.ResponseStream;
+                    return Results.File(stream, fileEntity.ContentType, fileEntity.FileName);
+                }
+                catch (Amazon.S3.AmazonS3Exception ex)
+                {
+                    logger.LogError(ex, "[Files] S3 error: errorCode={errorCode}, message={message}, storageKey={storageKey}", ex.ErrorCode, ex.Message, fileEntity.StorageKey);
+                    return Results.NotFound(new ApiError("Файл не найден в хранилище."));
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "[Files] Error downloading file: storageKey={storageKey}", fileEntity.StorageKey);
+                    return Results.NotFound(new ApiError("Файл не найден в хранилище."));
+                }
+            });
 
             app.MapHub<ChatHub>("/chathub");
             app.MapHub<PresenceHub>("/presencehub");

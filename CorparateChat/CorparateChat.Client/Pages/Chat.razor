@@ -126,7 +126,7 @@
                                 <div class="file-attachments">
                                     @foreach (var file in m.Files)
                                     {
-                                        <a href="@file.Url" target="_blank" rel="noopener" class="file-link mud-elevation-1"
+                                        <a href="@(_token is not null ? $"/api/files/download/{file.Id}?token={_token}" : "#")" class="file-link mud-elevation-1"
                                            style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border-radius:8px; text-decoration:none; color:inherit; background:@(m.IsMine ? "rgba(255,255,255,0.15)" : "var(--mud-palette-action-disabled-background)");">
                                             <MudIcon Icon="@Icons.Material.Filled.InsertDriveFile" Style="font-size:18px;" />
                                             <span style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@file.FileName</span>
@@ -203,6 +203,7 @@
     [Parameter] public int UserId { get; set; }
 
     private ChatUser? _user;
+    private string? _token;
     private List<ChatMessage> _messages = new();
     private string _input = "";
     private bool _typing;
@@ -247,6 +248,7 @@
         SignalRChat.OnMessageDeleted += OnSignalRMessageDeleted;
 
         var token = await Auth.GetTokenAsync();
+        _token = token;
         if (!string.IsNullOrEmpty(token))
         {
             PresenceService.UserStatusChanged += OnUserStatusChanged;

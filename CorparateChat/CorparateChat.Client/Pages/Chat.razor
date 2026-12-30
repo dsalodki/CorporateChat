@@ -47,14 +47,21 @@
                         @_currentResultIndex + 1 / @_searchResults.Count
                     </MudText>
                 }
-                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small"
-                               Disabled="@(_searchResults.Count == 0 || _currentResultIndex <= 0)"
-                               OnClick="SearchPrevAsync" />
-                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small"
-                               Disabled="@(_searchResults.Count == 0 || _currentResultIndex >= _searchResults.Count - 1)"
-                               OnClick="SearchNextAsync" />
-                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
-                               OnClick="CloseSearchAsync" />
+                @if (_searchLoading)
+                {
+                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Style="height:3px; flex:1;" />
+                }
+                else
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small"
+                                   Disabled="@(_searchResults.Count == 0 || _currentResultIndex <= 0)"
+                                   OnClick="SearchPrevAsync" />
+                    <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small"
+                                   Disabled="@(_searchResults.Count == 0 || _currentResultIndex >= _searchResults.Count - 1)"
+                                   OnClick="SearchNextAsync" />
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                                   OnClick="CloseSearchAsync" />
+                }
             </div>
         }
         <div class="chat-messages" @ref="_container" Style="padding:0;">
@@ -63,7 +70,6 @@
             }
             @foreach (var m in _messages)
             {
-                var isFirstMessage = false;
                 var msgDate = m.Time.Date;
                 if (msgDate != lastDate)
                 {
@@ -186,6 +192,9 @@
     private string _searchText = "";
     private List<long> _searchResults = new();
     private int _currentResultIndex = -1;
+    private bool _searchLoading;
+    private CancellationTokenSource? _searchCts;
+    private const int SearchDebounceMs = 400;
 
     protected override async Task OnInitializedAsync()
     {
@@ -245,7 +254,7 @@
             _messages.Add(message);
             return ScrollAsync();
         });
-     }
+    }
 
     private async Task OnSignalRMessageEdited(long messageId)
     {
@@ -570,34 +579,81 @@
         StateHasChanged();
     }
 
-    private void PerformSearch()
+    private async Task PerformSearchAsync()
     {
         if (string.IsNullOrWhiteSpace(_searchText))
         {
             _searchResults.Clear();
             _currentResultIndex = -1;
+            _searchLoading = false;
             StateHasChanged();
             return;
         }
 
-        _searchResults = _messages
-            .Where(m => m.Text.IndexOf(_searchText, StringComparison.OrdinalIgnoreCase) >= 0)
-            .Select(m => m.Id)
-            .ToList();
-
-        _currentResultIndex = _searchResults.Count > 0 ? 0 : -1;
+        _searchLoading = true;
         StateHasChanged();
 
-        if (_currentResultIndex >= 0)
+        try
         {
-            ScrollToCurrentMatchAsync();
+            // Load all messages from server to search through them all
+            var allMessages = (await ChatService.GetAllMessagesAsync(UserId)).ToList();
+
+            _skip = allMessages.Count;
+
+            // Server returns newest-first, reverse to chronological (oldest first)
+            allMessages.Reverse();
+
+            // Replace current messages with all loaded messages
+            _messages = allMessages;
+
+            // Search through all messages
+            _searchResults = _messages
+                .Where(m => m.Text.IndexOf(_searchText, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Select(m => m.Id)
+                .ToList();
+
+            _currentResultIndex = _searchResults.Count > 0 ? 0 : -1;
+
+            if (_currentResultIndex >= 0)
+            {
+                await ScrollToCurrentMatchAsync();
+            }
+        }
+        finally
+        {
+            _searchLoading = false;
+            StateHasChanged();
         }
     }
 
     private void OnSearchTextChanged(string newValue)
     {
         _searchText = newValue;
-        PerformSearch();
+
+        // Cancel previous pending search
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+
+        if (string.IsNullOrWhiteSpace(newValue))
+        {
+            _searchResults.Clear();
+            _currentResultIndex = -1;
+            _searchLoading = false;
+            StateHasChanged();
+            return;
+        }
+
+        // Start new debounce timer
+        _searchCts = new CancellationTokenSource();
+        var cts = _searchCts;
+        _ = Task.Delay(SearchDebounceMs, cts.Token).ContinueWith(async (_) =>
+        {
+            await InvokeAsync(async () =>
+            {
+                if (cts.IsCancellationRequested) return;
+                await PerformSearchAsync();
+            });
+        }, cts.Token, TaskContinuationOptions.LongRunning, TaskScheduler.Default);
     }
 
     private async Task SearchNextAsync()

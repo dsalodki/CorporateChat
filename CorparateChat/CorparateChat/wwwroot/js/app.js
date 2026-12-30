@@ -73,3 +73,33 @@ window.hideContextMenu = () => {
         menu.remove();
     }
 };
+
+window.scrollToElement = (container, selector) => {
+    if (!container || !selector) return;
+    const el = container.querySelector(selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+let _keyboardShortcutHandler = null;
+
+window.setupKeyboardShortcuts = (dotNetRef) => {
+    if (!dotNetRef) return;
+    if (_keyboardShortcutHandler) {
+        document.removeEventListener('keydown', _keyboardShortcutHandler);
+    }
+    _keyboardShortcutHandler = (e) => {
+        // Ctrl+F or Cmd+F — toggle search (works with any keyboard layout)
+        if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyF' || e.key === 'f' || e.key === 'у')) {
+            e.preventDefault();
+            dotNetRef.invokeMethodAsync('HandleKeyboardShortcutAsync', 'toggleSearch');
+            return;
+        }
+        // Escape — close search
+        if (e.key === 'Escape' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+            dotNetRef.invokeMethodAsync('HandleKeyboardShortcutAsync', 'closeSearch');
+            return;
+        }
+    };
+    document.addEventListener('keydown', _keyboardShortcutHandler);
+};

@@ -17,7 +17,7 @@
     private DotNetObjectReference<Chat>? _dotNetRef;
 }
 
-<div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto 1fr auto;"
+<div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto auto 1fr auto;"
      @onclick="OnContainerClick">
         <div class="pa-2 d-flex align-center" style="gap:8px;">
             <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("/"))" />
@@ -35,12 +35,35 @@
 
         <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
         <MudProgressLinear Color="Color.Primary" Indeterminate="@_loadingMore" Style="height:3px; margin:0;" />
+        @if (_showSearch)
+        {
+            <div class="search-bar">
+                <MudTextField Value="_searchText" T="string" Variant="Variant.Text" Dense="true"
+                              Placeholder="Поиск..." Immediate="true" Width="100%"
+                  OnKeyDown="OnSearchKeyDown" ValueChanged="OnSearchTextChanged" />
+                @if (_searchResults.Count > 0 && _currentResultIndex >= 0)
+                {
+                    <MudText Typo="Typo.caption" Style="white-space:nowrap; min-width:70px; text-align:center;">
+                        @_currentResultIndex + 1 / @_searchResults.Count
+                    </MudText>
+                }
+                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small"
+                               Disabled="@(_searchResults.Count == 0 || _currentResultIndex <= 0)"
+                               OnClick="SearchPrevAsync" />
+                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small"
+                               Disabled="@(_searchResults.Count == 0 || _currentResultIndex >= _searchResults.Count - 1)"
+                               OnClick="SearchNextAsync" />
+                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                               OnClick="CloseSearchAsync" />
+            </div>
+        }
         <div class="chat-messages" @ref="_container" Style="padding:0;">
             @{
                 DateTime? lastDate = null;
             }
             @foreach (var m in _messages)
             {
+                var isFirstMessage = false;
                 var msgDate = m.Time.Date;
                 if (msgDate != lastDate)
                 {
@@ -85,11 +108,19 @@
                     }
                     else
                     {
-                        <div class="msg-bubble mud-elevation-1 msg-bubble--context"
+                        var isCurrentMatch = _showSearch && _searchResults.Contains(m.Id) && _searchResults.IndexOf(m.Id) == _currentResultIndex;
+                        <div class="msg-bubble mud-elevation-1 msg-bubble--context @(isCurrentMatch ? "msg-bubble--current-match" : "")"
                              data-message-id="@m.Id"
                              style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
                             color:@(m.IsMine ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-primary)")">
-                            @m.Text
+                            @if (_showSearch && !string.IsNullOrWhiteSpace(_searchText))
+                            {
+                                @GetHighlightedText(m.Text)
+                            }
+                            else
+                            {
+                                @m.Text
+                            }
                             <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right;">
                                 @m.Time.ToString("HH:mm")
                             </MudText>
@@ -149,6 +180,12 @@
 
     // Deleting
     private long? _deleteConfirmId;
+
+    // Search
+    private bool _showSearch;
+    private string _searchText = "";
+    private List<long> _searchResults = new();
+    private int _currentResultIndex = -1;
 
     protected override async Task OnInitializedAsync()
     {
@@ -280,6 +317,7 @@
             _dotNetRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("setupScrollListener", _container, _dotNetRef);
             await JS.InvokeVoidAsync("setupContextMenu", _dotNetRef);
+            await JS.InvokeVoidAsync("setupKeyboardShortcuts", _dotNetRef);
         }
     }
 
@@ -324,6 +362,30 @@
         _contextX = x;
         _contextY = y;
         StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task HandleKeyboardShortcutAsync(string shortcut)
+    {
+        await InvokeAsync(() =>
+        {
+            if (shortcut == "toggleSearch")
+            {
+                ToggleSearchAsync();
+            }
+            else if (shortcut == "searchNext" && _showSearch)
+            {
+                _ = SearchNextAsync();
+            }
+            else if (shortcut == "searchPrev" && _showSearch)
+            {
+                _ = SearchPrevAsync();
+            }
+            else if (shortcut == "closeSearch" && _showSearch)
+            {
+                CloseSearchAsync();
+            }
+        });
     }
 
     private record ScrollArgs(double oldScrollHeight, double oldScrollTop);
@@ -486,6 +548,120 @@
         StateHasChanged();
     }
 
+    // ---- Search ----
+    private void ToggleSearchAsync()
+    {
+        _showSearch = !_showSearch;
+        if (!_showSearch)
+        {
+            _searchText = "";
+            _searchResults.Clear();
+            _currentResultIndex = -1;
+        }
+        StateHasChanged();
+    }
+
+    private void CloseSearchAsync()
+    {
+        _showSearch = false;
+        _searchText = "";
+        _searchResults.Clear();
+        _currentResultIndex = -1;
+        StateHasChanged();
+    }
+
+    private void PerformSearch()
+    {
+        if (string.IsNullOrWhiteSpace(_searchText))
+        {
+            _searchResults.Clear();
+            _currentResultIndex = -1;
+            StateHasChanged();
+            return;
+        }
+
+        _searchResults = _messages
+            .Where(m => m.Text.IndexOf(_searchText, StringComparison.OrdinalIgnoreCase) >= 0)
+            .Select(m => m.Id)
+            .ToList();
+
+        _currentResultIndex = _searchResults.Count > 0 ? 0 : -1;
+        StateHasChanged();
+
+        if (_currentResultIndex >= 0)
+        {
+            ScrollToCurrentMatchAsync();
+        }
+    }
+
+    private void OnSearchTextChanged(string newValue)
+    {
+        _searchText = newValue;
+        PerformSearch();
+    }
+
+    private async Task SearchNextAsync()
+    {
+        if (_searchResults.Count == 0) return;
+        _currentResultIndex = (_currentResultIndex + 1) % _searchResults.Count;
+        StateHasChanged();
+        await ScrollToCurrentMatchAsync();
+    }
+
+    private async Task SearchPrevAsync()
+    {
+        if (_searchResults.Count == 0) return;
+        _currentResultIndex = (_currentResultIndex - 1 + _searchResults.Count) % _searchResults.Count;
+        StateHasChanged();
+        await ScrollToCurrentMatchAsync();
+    }
+
+    private async Task ScrollToCurrentMatchAsync()
+    {
+        if (_currentResultIndex < 0 || _currentResultIndex >= _searchResults.Count) return;
+        await Task.Delay(50);
+        try
+        {
+            await JS.InvokeVoidAsync("scrollToElement", _container, $"[data-message-id=\"{_searchResults[_currentResultIndex]}\"]");
+        }
+        catch { /* element may not be in DOM yet */ }
+    }
+
+    private void OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            if (e.ShiftKey)
+            {
+                _ = SearchPrevAsync();
+            }
+            else
+            {
+                _ = SearchNextAsync();
+            }
+        }
+        else if (e.Key == "Escape")
+        {
+            CloseSearchAsync();
+        }
+    }
+
+    private MarkupString GetHighlightedText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(_searchText))
+        {
+            return (MarkupString)text;
+        }
+
+        var escaped = System.Net.WebUtility.HtmlEncode(text);
+        var pattern = System.Text.RegularExpressions.Regex.Escape(_searchText);
+        var highlighted = System.Text.RegularExpressions.Regex.Replace(
+            escaped, pattern, m => $"<mark style='background:#ffeb3b;color:inherit;padding:0 2px;border-radius:2px;'>{m.Value}</mark>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        return (MarkupString)highlighted;
+    }
+
     private async Task OnContextMenuEditAsync()
     {
         var id = _contextMessageId;
@@ -519,5 +695,23 @@
 .context-menu {
     position: fixed;
     z-index: 10001;
+}
+
+.search-bar {
+    padding: 4px 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--mud-palette-surface);
+    border-bottom: 1px solid var(--mud-palette-divider);
+}
+
+.msg-bubble--current-match {
+    box-shadow: 0 0 0 3px var(--mud-palette-warning);
+}
+
+.msg-bubble mark {
+    color: inherit;
+    font-weight: bold;
 }
 </style>

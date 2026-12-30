@@ -6,6 +6,7 @@ public class ChatDbContext(DbContextOptions<ChatDbContext> options) : DbContext(
 {
     public DbSet<UserEntity> Users => Set<UserEntity>();
     public DbSet<ChatMessageEntity> Messages => Set<ChatMessageEntity>();
+    public DbSet<ChatMessageFileEntity> MessageFiles => Set<ChatMessageFileEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -33,6 +34,15 @@ public class ChatDbContext(DbContextOptions<ChatDbContext> options) : DbContext(
                 .WithMany(user => user.ReceivedMessages)
                 .HasForeignKey(message => message.RecipientId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ChatMessageFileEntity>(entity =>
+        {
+            entity.HasKey(file => file.Id);
+            entity.HasOne(file => file.Message)
+                .WithMany(message => message.Files)
+                .HasForeignKey(file => file.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

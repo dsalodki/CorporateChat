@@ -27,6 +27,7 @@ namespace CorparateChat.Client
             builder.Services.AddSingleton<AuthenticationStateProvider, CustomAuthStateProvider>();
             builder.Services.AddScoped<IChatService, ApiChatService>();
             builder.Services.AddScoped<IUserService, ApiUserService>();
+            builder.Services.AddScoped<IFileUploadService, ApiFileUploadService>();
             builder.Services.AddSingleton<ISignalRChatService, SignalRChatService>();
             builder.Services.AddSingleton<IPresenceClientService, PresenceClientService>();
 

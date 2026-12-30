@@ -3,11 +3,13 @@
 @using CorporateChat.Services
 @using Microsoft.JSInterop
 @using MudBlazor
+@using System.Text.Json
 @inject IChatService ChatService
 @inject IUserService UserService
 @inject IAuthService Auth
 @inject ISignalRChatService SignalRChat
 @inject IPresenceClientService PresenceService
+@inject IFileUploadService FileUploadService
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -119,6 +121,20 @@
                              data-message-id="@m.Id"
                              style="background:@(m.IsMine ? "var(--mud-palette-primary)" : "var(--mud-palette-surface)");
                             color:@(m.IsMine ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-primary)")">
+                            @if (m.Files != null && m.Files.Count > 0)
+                            {
+                                <div class="file-attachments">
+                                    @foreach (var file in m.Files)
+                                    {
+                                        <a href="@file.Url" target="_blank" rel="noopener" class="file-link mud-elevation-1"
+                                           style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border-radius:8px; text-decoration:none; color:inherit; background:@(m.IsMine ? "rgba(255,255,255,0.15)" : "var(--mud-palette-action-disabled-background)");">
+                                            <MudIcon Icon="@Icons.Material.Filled.InsertDriveFile" Style="font-size:18px;" />
+                                            <span style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@file.FileName</span>
+                                            <span style="opacity:.6; font-size:11px;">@FormatFileSize(file.Size)</span>
+                                        </a>
+                                    }
+                                </div>
+                            }
                             @if (_showSearch && !string.IsNullOrWhiteSpace(_searchText))
                             {
                                 @GetHighlightedText(m.Text)
@@ -141,12 +157,32 @@
         </div>
 
         <div Style="overflow:hidden; background:var(--mud-palette-divider); height:1px;"></div>
+        @if (_pendingFiles.Count > 0)
+        {
+            <div class="file-preview-bar" Style="padding:4px 12px; max-height:120px; overflow-y:auto; background:var(--mud-palette-surface);">
+                @foreach (var f in _pendingFiles)
+                {
+                    <MudChip Size="Size.Small" T="string"
+                             Variant="Variant.Outlined" Color="Color.Primary">
+                        <MudIcon Icon="@Icons.Material.Filled.Attachment" Style="margin-right:4px;" />@f.Name
+                        <template>
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Color="Color.Default"
+                                           Edge="Edge.End" OnClick="() => _pendingFiles.Remove(f)" />
+                        </template>
+                    </MudChip>
+                }
+            </div>
+        }
         <div class="pa-3 d-flex align-center" style="gap:8px;">
+            <input type="file" @ref="_fileInputRef" multiple Style="display:none"
+                   @onchange="OnFileSelectedAsync" />
+            <MudIconButton Icon="@Icons.Material.Filled.AttachFile" Color="Color.Primary"
+                           Variant="Variant.Text" OnClick="OpenFilePickerAsync" />
             <MudTextField @ref="_chatInputRef" @bind-Value="_input" T="string" Variant="Variant.Outlined" Margin="Margin.Dense"
                           Placeholder="Введите сообщение..." Immediate="true"
                           OnKeyDown="OnKeyDown" />
             <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
-                           Disabled="@(string.IsNullOrWhiteSpace(_input))" OnClick="SendAsync" />
+                           Disabled="@(string.IsNullOrWhiteSpace(_input) && _pendingFiles.Count == 0)" OnClick="SendAsync" />
         </div>
 
         @if (_contextMessageId is not null)
@@ -197,6 +233,12 @@
     private bool _searchLoading;
     private CancellationTokenSource? _searchCts;
     private const int SearchDebounceMs = 400;
+
+    // File upload
+    private ElementReference _fileInputRef;
+    private List<SelectedFile> _pendingFiles = new();
+
+    private record SelectedFile(string Name, Stream Stream, string ContentType);
 
     protected override async Task OnInitializedAsync()
     {
@@ -432,25 +474,133 @@
     private async Task SendAsync()
     {
         var text = _input?.Trim();
-        if (string.IsNullOrEmpty(text) || _typing) return;
+        if (string.IsNullOrEmpty(text) && _pendingFiles.Count == 0 || _typing) return;
 
+        var pendingFiles = _pendingFiles.ToList();
+        _pendingFiles.Clear();
         _input = "";
         _typing = true;
 
         try
         {
-            _messages.Add(await ChatService.SendAsync(UserId, text));
+            if (pendingFiles.Count > 0)
+            {
+                Console.WriteLine($"[Chat] Uploading {pendingFiles.Count} files");
+                var streams = pendingFiles.Select(f => f.Stream).ToList();
+                var names = pendingFiles.Select(f => f.Name).ToList();
+                var types = pendingFiles.Select(f => f.ContentType).ToList();
+
+                try
+                {
+                    await FileUploadService.UploadFilesAsync(streams, text, names, types, UserId);
+                    Console.WriteLine("[Chat] Upload completed, refreshing messages");
+
+                    // Server already created the message with files - refresh from server
+                    var (messages, _) = await ChatService.GetHistoryPagedAsync(UserId, 0, 10);
+                    Console.WriteLine($"[Chat] Refreshed {messages.Count} messages");
+                    foreach (var m in messages)
+                    {
+                        Console.WriteLine($"[Chat] Message {m.Id}: Files={m.Files?.Count ?? 0}, Text={m.Text}");
+                    }
+                    // Server returns newest-first, client reverses to chronological
+                    var fileMsg = messages.FirstOrDefault(m => m.Files != null && m.Files.Count > 0);
+                    if (fileMsg is not null)
+                    {
+                        Console.WriteLine($"[Chat] Found file message: {fileMsg.Id} with {fileMsg.Files.Count} files");
+                        _messages.Add(fileMsg);
+                        Snackbar.Add($"Файлы прикреплены: {string.Join(", ", names)}", Severity.Info);
+                    }
+                    else
+                    {
+                        Console.WriteLine("[Chat] No file message found, creating placeholder");
+                        _messages.Add(new ChatMessage(0, "Вы", $"📎 {string.Join(", ", names)}", DateTime.UtcNow, true, UserId, null));
+                        Snackbar.Add("Файлы прикреплены", Severity.Info);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Chat] Upload error: {ex.Message}");
+                    Snackbar.Add($"Ошибка загрузки файлов: {ex.Message}", Severity.Error);
+                    _pendingFiles.AddRange(pendingFiles);
+                }
+            }
+            else
+            {
+                _messages.Add(await ChatService.SendAsync(UserId, text));
+            }
             await ScrollAsync();
         }
         catch (Exception ex)
         {
             _input = text;
+            _pendingFiles.AddRange(pendingFiles);
             Snackbar.Add(ex.Message, Severity.Error);
         }
         finally
         {
             _typing = false;
         }
+    }
+
+    private async Task OpenFilePickerAsync()
+    {
+        await JS.InvokeVoidAsync("fileUploadHelper.triggerFileInput", _fileInputRef);
+    }
+
+    private async Task OnFileSelectedAsync(ChangeEventArgs e)
+    {
+        Console.WriteLine("[Chat] OnFileSelectedAsync called");
+        var fileInputElement = _fileInputRef;
+
+        // Get file info as JSON string from JS
+        var json = await JS.InvokeAsync<string>("fileUploadHelper.getFilesInfo", fileInputElement);
+        var filesInfo = System.Text.Json.JsonSerializer.Deserialize<List<FileInfoDto>>(json, _jsonOptions) ?? new();
+        Console.WriteLine($"[Chat] filesInfo count: {filesInfo.Count}");
+        if (filesInfo.Count == 0)
+        {
+            Console.WriteLine("[Chat] No files selected");
+            return;
+        }
+
+        _pendingFiles.Clear();
+        foreach (var info in filesInfo)
+        {
+            Console.WriteLine($"[Chat] Reading file: {info.Name}");
+            // Read file as base64
+            var base64 = await JS.InvokeAsync<string>("fileUploadHelper.readFileAsBase64", fileInputElement, info.Name);
+            var bytes = Convert.FromBase64String(base64);
+            var stream = new MemoryStream(bytes);
+
+            _pendingFiles.Add(new SelectedFile(info.Name, stream, info.Type));
+            Console.WriteLine($"[Chat] Added file: {info.Name}, size: {bytes.Length}");
+        }
+
+        // Clear the input so the same file can be selected again
+        await JS.InvokeVoidAsync("clearFileInput", fileInputElement);
+
+        Console.WriteLine($"[Chat] Total pending files: {_pendingFiles.Count}");
+        Snackbar.Add($"Выбрано файлов: {_pendingFiles.Count}", Severity.Info);
+        StateHasChanged();
+    }
+
+    private static readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private record FileInfoDto(string Name, long Size, string Type);
+
+    private string FormatFileSize(long bytes)
+    {
+        string[] sizes = { "Б", "КБ", "МБ", "ГБ" };
+        double len = bytes;
+        int i = 0;
+        while (len >= 1024 && i < sizes.Length - 1)
+        {
+            len /= 1024;
+            i++;
+        }
+        return $"{len:0.##} {sizes[i]}";
     }
 
     private async Task ScrollAsync()
@@ -781,5 +931,26 @@
 .msg-bubble mark {
     color: inherit;
     font-weight: bold;
+}
+
+.file-preview-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.file-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.file-link {
+    transition: background 0.2s;
+}
+
+.file-link:hover {
+    background: rgba(0, 0, 0, 0.08) !important;
 }
 </style>

@@ -1,3 +1,5 @@
+using Amazon.Runtime;
+using Amazon.S3;
 using CorparateChat.Client.Models;
 using CorparateChat.Components;
 using CorparateChat.Server.Hubs;
@@ -28,6 +30,20 @@ namespace CorparateChat
         public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
+
+            builder.Services.AddSingleton<IAmazonS3>(_ =>
+            {
+                var cfg = new AmazonS3Config
+                {
+                    ServiceURL = "http://localhost:3900",
+                    ForcePathStyle = true,
+                    AuthenticationRegion = "garage",
+                    RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                    ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED
+                };
+                return new AmazonS3Client(
+                    new BasicAWSCredentials("GK55e9f12a78a3381d8e940a49", "32226ef599762592ad468c8f62b75a42f002ea7523ad2192f509c95d52b161a2"), cfg);
+            });
 
             builder.Services.AddMudServices();
 
@@ -101,6 +117,7 @@ namespace CorparateChat
 
             builder.Services.AddSignalR();
             builder.Services.AddSingleton<IPresenceService, PresenceService>();
+            builder.Services.AddScoped<ServerFileUploadService>();
 
             var app = builder.Build();
 
@@ -264,7 +281,8 @@ namespace CorparateChat
                         (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
                         (message.SenderId == recipientId && message.RecipientId == currentUserId))
                     .OrderByDescending(message => message.SentAt)
-                    .ThenByDescending(message => message.Id);
+                    .ThenByDescending(message => message.Id)
+                    .Include(m => m.Files);
 
                 var messages = await query
                     .Select(message => new ChatMessage(
@@ -273,13 +291,9 @@ namespace CorparateChat
                         message.Text,
                         message.SentAt,
                         message.SenderId == currentUserId,
-                        message.RecipientId))
+                        message.RecipientId,
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList() : null))
                     .ToListAsync();
-
-                var total = await db.Messages
-                    .CountAsync(message =>
-                        (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
-                        (message.SenderId == recipientId && message.RecipientId == currentUserId));
 
                 return Results.Ok(new { messages });
             }).RequireAuthorization();
@@ -302,7 +316,8 @@ namespace CorparateChat
                     .OrderByDescending(message => message.SentAt)
                     .ThenByDescending(message => message.Id)
                     .Skip(skip)
-                    .Take(take);
+                    .Take(take)
+                    .Include(m => m.Files);
 
                 var messages = await query
                     .Select(message => new ChatMessage(
@@ -311,7 +326,8 @@ namespace CorparateChat
                         message.Text,
                         message.SentAt,
                         message.SenderId == currentUserId,
-                        message.RecipientId))
+                        message.RecipientId,
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList() : null))
                     .ToListAsync();
 
                 var total = await db.Messages
@@ -405,6 +421,85 @@ namespace CorparateChat
                 await chatHub.Clients.Group($"user:{recipientId}").SendAsync("MessageDeleted", id);
 
                 return Results.Ok();
+            }).RequireAuthorization();
+
+            // File upload endpoint - reads form data manually to avoid antiforgery validation
+            // (antiforgery is designed for cookie auth, not JWT)
+            app.MapPost("/api/files/upload", async Task<IResult> (
+                HttpContext http,
+                ClaimsPrincipal principal,
+                ChatDbContext db,
+                ServerFileUploadService fileUploadService,
+                IHubContext<ChatHub> chatHub,
+                ILogger<Program> logger) =>
+            {
+                await http.Request.ReadFormAsync();
+                var form = http.Request.Form;
+                var files = form.Files.GetFiles("files").ToList();
+                var recipientId = int.Parse(form["RecipientId"]);
+                var text = form["Text"].ToString() ?? "";
+
+                var currentUserId = GetUserId(principal);
+                var userId = currentUserId.ToString();
+                logger.LogInformation("[Files] Upload requested: {fileCount} files, recipient={recipientId}", files?.Count ?? 0, recipientId);
+
+                if (files == null || files.Count == 0)
+                    return Results.BadRequest(new ApiError("Необходимо выбрать хотя бы один файл."));
+
+                //if (!await db.Users.AnyAsync(user => user.Id == recipientId))
+                //    return Results.NotFound(new ApiError("Получатель не найден."));
+
+                // Create a message with file names in the text
+                var fileNames = string.Join(", ", files.Select(f => f.FileName));
+                var message = new ChatMessageEntity
+                {
+                    SenderId = currentUserId,
+                    RecipientId = recipientId,
+                    Text = text,// + $"📎 {fileNames}",
+                    SentAt = DateTime.UtcNow
+                };
+                db.Messages.Add(message);
+                await db.SaveChangesAsync();
+                logger.LogInformation("[Files] Message created: Id={messageId}", message.Id);
+
+                // Upload files and link them to the message
+                var results = await fileUploadService.UploadFilesAsync(files, userId, message.Id);
+                await db.SaveChangesAsync();
+                logger.LogInformation("[Files] {fileCount} files saved to DB for message {messageId}", results.Count, message.Id);
+
+                // Refresh message with files from DB
+                var savedMessage = await db.Messages
+                    .Include(m => m.Files)
+                    .FirstOrDefaultAsync(m => m.Id == message.Id);
+                logger.LogInformation("[Files] Refreshed message: Id={messageId}, FilesCount={filesCount}", savedMessage?.Id, savedMessage?.Files.Count ?? 0);
+
+                var sentMessage = new ChatMessage(
+                    savedMessage.Id,
+                    "Вы",
+                    savedMessage.Text,
+                    savedMessage.SentAt,
+                    true,
+                    recipientId,
+                    savedMessage.Files.Count > 0
+                        ? savedMessage.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList()
+                        : null);
+
+                // Notify the recipient
+                var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == recipientId);
+                var receivedMessage = new ChatMessage(
+                    savedMessage.Id,
+                    recipientUser?.DisplayName ?? "Unknown",
+                    savedMessage.Text,
+                    savedMessage.SentAt,
+                    false,
+                    currentUserId,
+                    savedMessage.Files.Count > 0
+                        ? savedMessage.Files.Select(f => new FileUploadResult(f.FileName, f.Url, f.Size, f.ContentType)).ToList()
+                        : null);
+                await chatHub.Clients.Group($"user:{recipientId}").SendAsync("ReceiveMessage", receivedMessage);
+                logger.LogInformation("[Files] Notified recipient {recipientId}", recipientId);
+
+                return Results.Ok(sentMessage);
             }).RequireAuthorization();
 
             app.MapHub<ChatHub>("/chathub");

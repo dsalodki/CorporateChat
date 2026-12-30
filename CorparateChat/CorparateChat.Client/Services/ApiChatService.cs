@@ -1,13 +1,17 @@
 using CorparateChat.Client.Models;
 using CorparateChat.Client.Pages;
 using Microsoft.Extensions.Http;
-using System.Net.Http.Json;
+using System.Text.Json;
 
 namespace CorporateChat.Services;
 
 public class ApiChatService : IChatService
 {
     private readonly HttpClient _http;
+    private static readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     public ApiChatService(IHttpClientFactory factory) => _http = factory.CreateClient("Server");
 
@@ -15,7 +19,8 @@ public class ApiChatService : IChatService
     {
         using var response = await _http.GetAsync($"api/allMessages/{userId}");
         await EnsureSuccessAsync(response);
-        var result = await response.Content.ReadFromJsonAsync<PagedMessages>()
+        var json = await response.Content.ReadAsStringAsync();
+        var result = System.Text.Json.JsonSerializer.Deserialize<PagedMessages>(json, _jsonOptions)
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ.");
         return result.Messages;
 
@@ -24,24 +29,31 @@ public class ApiChatService : IChatService
     {
         using var response = await _http.GetAsync($"api/messages/{userId}?skip={skip}&take={take}");
         await EnsureSuccessAsync(response);
-        var result = await response.Content.ReadFromJsonAsync<PagedMessages>()
+        var json = await response.Content.ReadAsStringAsync();
+        var result = System.Text.Json.JsonSerializer.Deserialize<PagedMessages>(json, _jsonOptions)
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ.");
         return (result.Messages, result.HasMore);
     }
 
     public async Task<ChatMessage> SendAsync(int userId, string text)
     {
-        using var response = await _http.PostAsJsonAsync("api/messages", new { RecipientId = userId, Text = text });
+        var json = System.Text.Json.JsonSerializer.Serialize(new { RecipientId = userId, Text = text });
+        using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync("api/messages", content);
         await EnsureSuccessAsync(response);
-        return await response.Content.ReadFromJsonAsync<ChatMessage>()
+        var responseJson = await response.Content.ReadAsStringAsync();
+        return System.Text.Json.JsonSerializer.Deserialize<ChatMessage>(responseJson, _jsonOptions)
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ на отправку сообщения.");
     }
 
     public async Task<ChatMessage> EditAsync(long messageId, string text)
     {
-        using var response = await _http.PutAsJsonAsync($"api/messages/{messageId}", new { Text = text });
+        var json = System.Text.Json.JsonSerializer.Serialize(new { Text = text });
+        using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        using var response = await _http.PutAsync($"api/messages/{messageId}", content);
         await EnsureSuccessAsync(response);
-        return await response.Content.ReadFromJsonAsync<ChatMessage>()
+        var responseJson = await response.Content.ReadAsStringAsync();
+        return System.Text.Json.JsonSerializer.Deserialize<ChatMessage>(responseJson, _jsonOptions)
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ при редактировании сообщения.");
     }
 
@@ -58,7 +70,8 @@ public class ApiChatService : IChatService
         if (response.IsSuccessStatusCode)
             return;
 
-        var error = await response.Content.ReadFromJsonAsync<ApiError>();
+        var json = await response.Content.ReadAsStringAsync();
+        var error = System.Text.Json.JsonSerializer.Deserialize<ApiError>(json, _jsonOptions);
         throw new InvalidOperationException(error?.Message ?? "Не удалось выполнить запрос к серверу.");
     }
 }

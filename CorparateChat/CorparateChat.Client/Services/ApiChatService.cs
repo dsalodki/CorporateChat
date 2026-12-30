@@ -1,6 +1,7 @@
+using CorparateChat.Client.Models;
+using CorparateChat.Client.Pages;
 using Microsoft.Extensions.Http;
 using System.Net.Http.Json;
-using CorparateChat.Client.Models;
 
 namespace CorporateChat.Services;
 
@@ -10,6 +11,15 @@ public class ApiChatService : IChatService
 
     public ApiChatService(IHttpClientFactory factory) => _http = factory.CreateClient("Server");
 
+    public async Task<IReadOnlyList<ChatMessage>> GetAllMessagesAsync(int userId)
+    {
+        using var response = await _http.GetAsync($"api/allMessages/{userId}");
+        await EnsureSuccessAsync(response);
+        var result = await response.Content.ReadFromJsonAsync<PagedMessages>()
+            ?? throw new InvalidOperationException("Сервер вернул пустой ответ.");
+        return result.Messages;
+
+    }
     public async Task<(IReadOnlyList<ChatMessage> Messages, bool HasMore)> GetHistoryPagedAsync(int userId, int skip, int take)
     {
         using var response = await _http.GetAsync($"api/messages/{userId}?skip={skip}&take={take}");

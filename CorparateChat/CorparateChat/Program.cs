@@ -248,6 +248,42 @@ namespace CorparateChat
                     statuses.TryGetValue(user.Id.ToString(), out var online) && online));
             }).RequireAuthorization();
 
+            
+            app.MapGet("/api/allMessages/{recipientId:int}", async Task<IResult> (
+                int recipientId,
+                ClaimsPrincipal principal,
+                ChatDbContext db
+                ) =>
+            {
+                var currentUserId = GetUserId(principal);
+                if (!await db.Users.AnyAsync(user => user.Id == recipientId && user.Id != currentUserId))
+                    return Results.NotFound();
+
+                var query = db.Messages
+                    .Where(message =>
+                        (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
+                        (message.SenderId == recipientId && message.RecipientId == currentUserId))
+                    .OrderByDescending(message => message.SentAt)
+                    .ThenByDescending(message => message.Id);
+
+                var messages = await query
+                    .Select(message => new ChatMessage(
+                        message.Id,
+                        message.SenderId == currentUserId ? "Вы" : message.Sender.DisplayName,
+                        message.Text,
+                        message.SentAt,
+                        message.SenderId == currentUserId,
+                        message.RecipientId))
+                    .ToListAsync();
+
+                var total = await db.Messages
+                    .CountAsync(message =>
+                        (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
+                        (message.SenderId == recipientId && message.RecipientId == currentUserId));
+
+                return Results.Ok(new { messages });
+            }).RequireAuthorization();
+
             app.MapGet("/api/messages/{recipientId:int}", async Task<IResult> (
                 int recipientId,
                 ClaimsPrincipal principal,

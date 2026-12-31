@@ -160,17 +160,20 @@
         @if (_pendingFiles.Count > 0)
         {
             <div class="file-preview-bar" Style="padding:4px 12px; max-height:120px; overflow-y:auto; background:var(--mud-palette-surface);">
-                @foreach (var f in _pendingFiles)
-                {
-                    <MudChip Size="Size.Small" T="string"
-                             Variant="Variant.Outlined" Color="Color.Primary">
-                        <MudIcon Icon="@Icons.Material.Filled.Attachment" Style="margin-right:4px;" />@f.Name
-                        <template>
+                <div class="d-flex align-center" style="width:100%; gap:4px; flex-wrap:wrap;">
+                    @foreach (var f in _pendingFiles)
+                    {
+                        <MudChip Size="Size.Small" T="string"
+                                 Variant="Variant.Outlined" Color="Color.Primary">
+                            <MudIcon Icon="@Icons.Material.Filled.Attachment" Style="margin-right:4px;" />@f.Name
                             <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Color="Color.Default"
                                            Edge="Edge.End" OnClick="() => _pendingFiles.Remove(f)" />
-                        </template>
-                    </MudChip>
-                }
+                        </MudChip>
+                    }
+                    <MudIconButton Icon="@Icons.Material.Filled.DeleteSweep" Size="Size.Small" Color="Color.Error"
+                                   Variant="Variant.Text" OnClick="ClearAllPendingFilesAsync"
+                                   Title="Очистить все файлы" />
+                </div>
             </div>
         }
         <div class="pa-3 d-flex align-center" style="gap:8px;">
@@ -240,6 +243,11 @@
     private List<SelectedFile> _pendingFiles = new();
 
     private record SelectedFile(string Name, Stream Stream, string ContentType);
+
+    private void ClearAllPendingFilesAsync()
+    {
+        _pendingFiles.Clear();
+    }
 
     protected override async Task OnInitializedAsync()
     {

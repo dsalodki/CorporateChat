@@ -404,20 +404,35 @@ namespace CorparateChat
                 int id,
                 ClaimsPrincipal principal,
                 ChatDbContext db,
+                IAmazonS3 s3Client,
                 IHubContext<ChatHub> chatHub) =>
             {
                 var currentUserId = GetUserId(principal);
                 var message = await db.Messages
+                    .Include(m => m.Files)
                     .FirstOrDefaultAsync(m => m.Id == id && m.SenderId == currentUserId);
                 if (message is null)
                     return Results.NotFound(new ApiError("Сообщение не найдено или у вас нет прав на его удаление."));
+
+                // Delete associated files from S3
+                foreach (var file in message.Files)
+                {
+                    try
+                    {
+                        await s3Client.DeleteObjectAsync("files", file.StorageKey);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Delete] Failed to delete S3 file '{file.StorageKey}': {ex.Message}");
+                    }
+                }
 
                 var recipientId = message.RecipientId;
                 db.Messages.Remove(message);
                 await db.SaveChangesAsync();
 
                 // Notify both sender and recipient that the message was deleted
-                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageDeleted", id);
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageDeletedelete", id);
                 await chatHub.Clients.Group($"user:{recipientId}").SendAsync("MessageDeleted", id);
 
                 return Results.Ok();

@@ -4,6 +4,7 @@
 @using Microsoft.JSInterop
 @using MudBlazor
 @using System.Text.Json
+@using System.Collections.Generic
 @inject IChatService ChatService
 @inject IUserService UserService
 @inject IAuthService Auth
@@ -89,6 +90,20 @@
                     {
                         <div class="msg-bubble mud-elevation-1"
                              style="background:var(--mud-palette-surface); color:var(--mud-palette-text-primary); max-width:80%;">
+                            @if (m.Files != null && m.Files.Count > 0)
+                            {
+                                <div class="file-attachments">
+                                    @foreach (var file in m.Files)
+                                    {
+                                        <a href="@(_token is not null ? $"/api/files/download/{file.Id}?token={_token}" : "#")" class="file-link mud-elevation-1"
+                                           style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border-radius:8px; text-decoration:none; color:inherit; background:var(--mud-palette-action-disabled-background);">
+                                            <MudIcon Icon="@Icons.Material.Filled.InsertDriveFile" Style="font-size:18px;" />
+                                            <span style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@file.FileName</span>
+                                            <span style="opacity:.6; font-size:11px;">@FormatFileSize(file.Size)</span>
+                                        </a>
+                                    }
+                                </div>
+                            }
                             <MudTextField @bind-Value="_editText" T="string" Variant="Variant.Text"
                                           Dense="true" Rows="1" MaxRows="6"
                                           OnKeyDown="OnEditKeyDown"
@@ -310,26 +325,19 @@
         });
     }
 
-    private async Task OnSignalRMessageEdited(long messageId)
+    private async Task OnSignalRMessageEdited(long messageId, string text, DateTime time, List<FileUploadResult>? files)
     {
         await InvokeAsync(async () =>
         {
             var msg = _messages.FirstOrDefault(m => m.Id == messageId);
             if (msg is null) return;
 
-            // Refresh the message from server to get updated text
-            try
+            // Update message with data from SignalR (includes files)
+            var idx = _messages.IndexOf(msg);
+            if (idx >= 0)
             {
-                var (messages, _) = await ChatService.GetHistoryPagedAsync(UserId, 0, _messages.Count + 10);
-                var refreshed = messages.FirstOrDefault(m => m.Id == messageId);
-                if (refreshed is not null)
-                {
-                    var idx = _messages.IndexOf(msg);
-                    if (idx >= 0)
-                        _messages[idx] = refreshed;
-                }
+                _messages[idx] = new ChatMessage(msg.Id, msg.Author, text, time, msg.IsMine, msg.RecipientId, files);
             }
-            catch { /* silently ignore */ }
 
             await ScrollAsync();
         });
@@ -638,12 +646,12 @@
 
         try
         {
-            await ChatService.EditAsync(id, text);
-            // Update local message
+            var updated = await ChatService.EditAsync(id, text);
+            // Replace with server-returned message (preserves files)
             var idx = _messages.IndexOf(msg);
             if (idx >= 0)
             {
-                _messages[idx] = new ChatMessage(msg.Id, msg.Author, text, msg.Time, msg.IsMine);
+                _messages[idx] = updated;
             }
             Snackbar.Add("Сообщение отредактировано", Severity.Info);
         }

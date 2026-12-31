@@ -1,14 +1,15 @@
 using Microsoft.AspNetCore.SignalR.Client;
 using CorparateChat.Client.Models;
+using System.Collections.Generic;
 
 namespace CorporateChat.Services;
 
-internal record MessageEditEvent(long MessageId);
+internal record MessageEditEvent(long MessageId, string Text, DateTime Time, List<FileUploadResult>? Files = null);
 
 public interface ISignalRChatService : IAsyncDisposable
 {
     event Func<ChatMessage, Task>? OnMessageReceived;
-    event Func<long, Task>? OnMessageEdited;
+    event Func<long, string, DateTime, List<FileUploadResult>?, Task>? OnMessageEdited;
     event Func<long, Task>? OnMessageDeleted;
 
     Task ConnectAsync(string token);
@@ -24,7 +25,7 @@ public class SignalRChatService : ISignalRChatService
     private readonly HttpClient _http;
 
     public event Func<ChatMessage, Task>? OnMessageReceived;
-    public event Func<long, Task>? OnMessageEdited;
+    public event Func<long, string, DateTime, List<FileUploadResult>?, Task>? OnMessageEdited;
     public event Func<long, Task>? OnMessageDeleted;
 
     public bool IsConnected => _hubConnection?.State == HubConnectionState.Connected;
@@ -54,7 +55,7 @@ public class SignalRChatService : ISignalRChatService
 
         _hubConnection.On<MessageEditEvent>("MessageEdited", data =>
         {
-            return OnMessageEdited?.Invoke(data.MessageId);
+            return OnMessageEdited?.Invoke(data.MessageId, data.Text, data.Time, data.Files);
         });
 
         _hubConnection.On<long>("MessageDeleted", messageId =>

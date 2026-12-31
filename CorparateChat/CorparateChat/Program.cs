@@ -393,11 +393,33 @@ namespace CorparateChat
                 message.Text = text;
                 await db.SaveChangesAsync();
 
-                // Notify both sender and recipient that the message was edited
-                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageEdited", new { MessageId = id, Text = text, Time = message.SentAt });
-                await chatHub.Clients.Group($"user:{message.RecipientId}").SendAsync("MessageEdited", new { MessageId = id, Text = text, Time = message.SentAt });
+                // Reload message with files
+                var updated = await db.Messages
+                    .Include(m => m.Files)
+                    .FirstOrDefaultAsync(m => m.Id == id);
 
-                return Results.Ok(new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, message.RecipientId));
+                // Notify both sender and recipient that the message was edited
+                var editPayload = updated is not null && updated.Files.Count > 0
+                    ? (object)new { MessageId = id, Text = text, Time = updated.SentAt,
+                            Files = updated.Files.Select(f => new { f.Id, f.FileName, f.Url, f.Size, f.ContentType }).ToList() }
+                    : (object)new { MessageId = id, Text = text, Time = updated?.SentAt ?? message.SentAt, Files = (List<object>)null };
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageEdited", editPayload);
+                await chatHub.Clients.Group($"user:{message.RecipientId}").SendAsync("MessageEdited", editPayload);
+
+                if (updated is null)
+                    return Results.Ok(new ChatMessage(id, "Вы", text, message.SentAt, true, message.RecipientId));
+
+                return Results.Ok(new ChatMessage(
+                    updated.Id,
+                    "Вы",
+                    updated.Text,
+                    updated.SentAt,
+                    true,
+                    updated.RecipientId,
+                    updated.Files.Count > 0
+                        ? updated.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
+                        : null));
+
             }).RequireAuthorization();
 
             app.MapDelete("/api/messages/{id:int}", async Task<IResult> (

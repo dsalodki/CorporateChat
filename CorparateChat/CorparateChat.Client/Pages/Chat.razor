@@ -242,7 +242,7 @@
             <div class="schedule-overlay" @onclick="CancelSchedulePickerAsync"></div>
             <div class="schedule-popup mud-paper mud-paper-elevation-8" @onclick:stopPropagation>
                 <div class="schedule-popup-header">
-                    <MudText Typo="Typo.h6">Отложить отправку</MudText>
+                    <MudText Typo="Typo.h6">@(_rescheduleMessageId.HasValue ? "Изменить расписание" : "Отложить отправку")</MudText>
                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Color="Color.Default"
                                    OnClick="CancelSchedulePickerAsync" />
                 </div>
@@ -261,7 +261,7 @@
                     <MudButton Variant="Variant.Filled" Color="Color.Primary"
                                OnClick="ConfirmScheduleAsync"
                                Disabled="@(!HasValidSchedule || PickDateTime <= DateTimeOffset.Now)">
-                        Отложить
+                        @(_rescheduleMessageId.HasValue ? "Сохранить" : "Отложить")
                     </MudButton>
                 </div>
             </div>
@@ -275,6 +275,12 @@
                 <div class="context-menu-item" @onclick="OnContextMenuEditAsync" style="cursor:pointer;">
                     <MudIcon Icon="@Icons.Material.Filled.Edit" Style="margin-right:8px;" />Редактировать
                 </div>
+                @if (_contextMessageScheduledAt.HasValue)
+                {
+                    <div class="context-menu-item" @onclick="OnContextMenuRescheduleAsync" style="cursor:pointer;">
+                        <MudIcon Icon="@Icons.Material.Filled.Schedule" Style="margin-right:8px;" />Изменить расписание
+                    </div>
+                }
                 <div class="context-menu-item" @onclick="OnContextMenuDeleteAsync" style="cursor:pointer;">
                     <MudIcon Icon="@Icons.Material.Filled.Delete" Style="margin-right:8px;" />Удалить
                 </div>
@@ -303,6 +309,7 @@
 
     // Context menu
     private long? _contextMessageId;
+    private DateTimeOffset? _contextMessageScheduledAt;
     private double _contextX = 0;
     private double _contextY = 0;
 
@@ -333,6 +340,9 @@
     private DateTime? _pickDate;
     private TimeSpan? _pickTime;
     private DateTimeOffset? PickDateTime => _pickDate.HasValue && _pickTime.HasValue ? new DateTimeOffset(_pickDate.Value.Date + _pickTime.Value, TimeZoneInfo.Local.GetUtcOffset(DateTime.Now)) : (DateTimeOffset?)null;
+
+    // Message being rescheduled (null = scheduling a new message)
+    private long? _rescheduleMessageId;
 
     private record SelectedFile(string Name, Stream Stream, string ContentType);
 
@@ -512,6 +522,7 @@
         if (msg is null || !msg.IsMine) return;
 
         _contextMessageId = msgId;
+        _contextMessageScheduledAt = msg.ScheduledAt;
         _contextX = x;
         _contextY = y;
         StateHasChanged();
@@ -805,6 +816,7 @@
     private void OpenSchedulePickerAsync()
     {
         CloseSendMenu();
+        _rescheduleMessageId = null;
         _showDateTimePicker = true;
         _pickDate = DateTime.Today.AddDays(1);
         _pickTime = TimeSpan.FromHours(9);
@@ -823,11 +835,33 @@
             return;
         }
 
-        _sendScheduledAt = PickDateTime.Value;
         _showDateTimePicker = false;
         StateHasChanged();
 
-        // Now send with schedule
+        // Rescheduling an existing message
+        if (_rescheduleMessageId.HasValue)
+        {
+            try
+            {
+                var updated = await ChatService.UpdateScheduleAsync(_rescheduleMessageId.Value, PickDateTime.Value);
+                var idx = _messages.FindIndex(m => m.Id == _rescheduleMessageId.Value);
+                if (idx >= 0)
+                {
+                    var old = _messages[idx];
+                    _messages[idx] = updated with { Author = old.Author };
+                }
+                Snackbar.Add($"Сообщение будет отправлено {PickDateTime.Value.ToString("dd.MM.yyyy HH:mm")}", Severity.Info);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add(ex.Message, Severity.Error);
+            }
+            _rescheduleMessageId = null;
+            return;
+        }
+
+        // Send new message with schedule
+        _sendScheduledAt = PickDateTime.Value;
         var text = _input?.Trim();
         if (string.IsNullOrEmpty(text) && _pendingFiles.Count == 0)
         {
@@ -883,6 +917,7 @@
 
     private void CancelSchedulePickerAsync()
     {
+        _rescheduleMessageId = null;
         _showDateTimePicker = false;
         _pickDate = null;
         _pickTime = null;
@@ -1095,6 +1130,30 @@
         var id = _contextMessageId;
         var msg = _messages.FirstOrDefault(m => m.Id == id);
         if (msg is not null) StartEditAsync(msg);
+        CloseContextMenu();
+    }
+
+    private async Task OnContextMenuRescheduleAsync()
+    {
+        var id = _contextMessageId;
+        var msg = _messages.FirstOrDefault(m => m.Id == id);
+        if (msg is not null)
+        {
+            _rescheduleMessageId = msg.Id;
+            _showDateTimePicker = true;
+            if (msg.ScheduledAt.HasValue)
+            {
+                var local = msg.ScheduledAt.Value.ToLocalTime();
+                _pickDate = local.Date;
+                _pickTime = local.TimeOfDay;
+            }
+            else
+            {
+                _pickDate = DateTime.Today.AddDays(1);
+                _pickTime = TimeSpan.FromHours(9);
+            }
+            StateHasChanged();
+        }
         CloseContextMenu();
     }
 

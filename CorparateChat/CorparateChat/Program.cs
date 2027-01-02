@@ -438,6 +438,62 @@ namespace CorparateChat
 
             }).RequireAuthorization();
 
+            app.MapPatch("/api/messages/{id:int}/schedule", async Task<IResult> (
+                int id,
+                UpdateScheduleRequest request,
+                ClaimsPrincipal principal,
+                ChatDbContext db,
+                IHubContext<ChatHub> chatHub) =>
+            {
+                var currentUserId = GetUserId(principal);
+                var message = await db.Messages
+                    .FirstOrDefaultAsync(m => m.Id == id && m.SenderId == currentUserId);
+                if (message is null)
+                    return Results.NotFound(new ApiError("Сообщение не найдено или у вас нет прав на его изменение."));
+
+                var scheduledAt = request.ScheduledAt?.Trim();
+                if (!string.IsNullOrWhiteSpace(scheduledAt))
+                {
+                    var parsed = DateTimeOffset.Parse(scheduledAt).ToUniversalTime();
+                    if (parsed <= DateTimeOffset.UtcNow)
+                        return Results.BadRequest(new ApiError("Время отправки должно быть в будущем."));
+                    message.ScheduledAt = parsed;
+                }
+                else
+                {
+                    message.ScheduledAt = null;
+                }
+                await db.SaveChangesAsync();
+
+                var updated = await db.Messages
+                    .Include(m => m.Files)
+                    .FirstOrDefaultAsync(m => m.Id == id);
+
+                var payload = updated is not null && updated.Files.Count > 0
+                    ? (object)new { MessageId = id, Text = updated.Text, Time = updated.SentAt,
+                            Files = updated.Files.Select(f => new { f.Id, f.FileName, f.Url, f.Size, f.ContentType }).ToList(),
+                            ScheduledAt = updated.ScheduledAt?.ToString("o") }
+                    : (object)new { MessageId = id, Text = updated?.Text, Time = updated?.SentAt ?? message.SentAt,
+                            Files = (List<object>)null, ScheduledAt = updated?.ScheduledAt?.ToString("o") };
+                await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("MessageEdited", payload);
+                await chatHub.Clients.Group($"user:{message.RecipientId}").SendAsync("MessageEdited", payload);
+
+                if (updated is null)
+                    return Results.Ok(new ChatMessage(id, "Вы", message.Text, message.SentAt, true, message.RecipientId, null, message.ScheduledAt));
+
+                return Results.Ok(new ChatMessage(
+                    updated.Id,
+                    "Вы",
+                    updated.Text,
+                    updated.SentAt,
+                    true,
+                    updated.RecipientId,
+                    updated.Files.Count > 0
+                        ? updated.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
+                        : null,
+                    updated.ScheduledAt));
+            }).RequireAuthorization();
+
             app.MapDelete("/api/messages/{id:int}", async Task<IResult> (
                 int id,
                 ClaimsPrincipal principal,
@@ -652,5 +708,6 @@ namespace CorparateChat
         internal record LoginRequest(string? Username, string? Password);
         internal record SendMessageRequest(int RecipientId, string? Text, string? ScheduledAt);
         internal record EditMessageRequest(string? Text);
+        internal record UpdateScheduleRequest(string? ScheduledAt);
     }
 }

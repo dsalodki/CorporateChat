@@ -57,6 +57,17 @@ public class ApiChatService : IChatService
             ?? throw new InvalidOperationException("Сервер вернул пустой ответ при редактировании сообщения.");
     }
 
+    public async Task<ChatMessage> UpdateScheduleAsync(long messageId, DateTimeOffset? scheduledAt)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new { ScheduledAt = scheduledAt?.ToString("o") });
+        using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        using var response = await _http.PatchAsync($"api/messages/{messageId}/schedule", content);
+        await EnsureSuccessAsync(response);
+        var responseJson = await response.Content.ReadAsStringAsync();
+        return System.Text.Json.JsonSerializer.Deserialize<ChatMessage>(responseJson, _jsonOptions)
+            ?? throw new InvalidOperationException("Сервер вернул пустой ответ при изменении расписания.");
+    }
+
     public async Task DeleteAsync(long messageId)
     {
         using var response = await _http.DeleteAsync($"api/messages/{messageId}");

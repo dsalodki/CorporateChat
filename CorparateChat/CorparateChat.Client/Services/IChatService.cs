@@ -8,5 +8,6 @@ public interface IChatService
     Task<IReadOnlyList<ChatMessage>> GetAllMessagesAsync(int userId);
     Task<ChatMessage> SendAsync(int userId, string text, DateTimeOffset? scheduledAt = null);
     Task<ChatMessage> EditAsync(long messageId, string text);
+    Task<ChatMessage> UpdateScheduleAsync(long messageId, DateTimeOffset? scheduledAt);
     Task DeleteAsync(long messageId);
 }

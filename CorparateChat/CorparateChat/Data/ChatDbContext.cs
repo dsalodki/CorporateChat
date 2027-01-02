@@ -34,6 +34,10 @@ public class ChatDbContext(DbContextOptions<ChatDbContext> options) : DbContext(
                 .WithMany(user => user.ReceivedMessages)
                 .HasForeignKey(message => message.RecipientId)
                 .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(x => x.SentAt)
+    .HasColumnType("timestamp with time zone").IsRequired();
+            entity.Property(x => x.ScheduledAt)
+    .HasColumnType("timestamp with time zone").IsRequired(false);
         });
 
         modelBuilder.Entity<ChatMessageFileEntity>(entity =>

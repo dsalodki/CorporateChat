@@ -8,7 +8,7 @@ public class ChatMessageEntity
     public int RecipientId { get; set; }
     public UserEntity Recipient { get; set; } = null!;
     public string Text { get; set; } = "";
-    public DateTime SentAt { get; set; }
-    public DateTime? ScheduledAt { get; set; }
+    public DateTimeOffset SentAt { get; set; }
+    public DateTimeOffset? ScheduledAt { get; set; }
     public ICollection<ChatMessageFileEntity> Files { get; set; } = new List<ChatMessageFileEntity>();
 }

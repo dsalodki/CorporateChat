@@ -31,7 +31,7 @@ public class PresenceService : IPresenceService
             connections.Add(connectionId);
         }
 
-        _heartbeats[connectionId] = DateTime.UtcNow;
+        _heartbeats[connectionId] = DateTime.Now;
 
         bool isNowOnline = true;
         if (isNowOnline != wasOnline)
@@ -69,7 +69,7 @@ public class PresenceService : IPresenceService
 
     public void RecordHeartbeat(string userId, string connectionId)
     {
-        _heartbeats[connectionId] = DateTime.UtcNow;
+        _heartbeats[connectionId] = DateTime.Now;
 
         // Если пользователь был "потерян", возвращаем его онлайн
         bool wasOnline = IsOnline(userId);
@@ -99,7 +99,7 @@ public class PresenceService : IPresenceService
     /// </summary>
     public void RemoveStaleConnections()
     {
-        var cutoff = DateTime.UtcNow.AddSeconds(-HeartbeatTimeoutSeconds);
+        var cutoff = DateTime.Now.AddSeconds(-HeartbeatTimeoutSeconds);
         var staleConnections = new List<string>();
 
         foreach (var kvp in _heartbeats)

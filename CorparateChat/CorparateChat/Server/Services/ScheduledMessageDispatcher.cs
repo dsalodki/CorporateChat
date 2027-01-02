@@ -45,7 +45,7 @@ public class ScheduledMessageDispatcher : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
         var hub = scope.ServiceProvider.GetRequiredService<IHubContext<ChatHub>>();
 
-        var now = DateTime.UtcNow;
+        var now = DateTimeOffset.UtcNow;
         var dueMessages = await db.Messages
             .Where(m => m.ScheduledAt != null && m.ScheduledAt <= now)
             .OrderBy(m => m.ScheduledAt!.Value)

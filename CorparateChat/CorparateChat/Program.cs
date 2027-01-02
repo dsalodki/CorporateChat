@@ -356,11 +356,11 @@ namespace CorparateChat
                     !await db.Users.AnyAsync(user => user.Id == request.RecipientId))
                     return Results.NotFound(new ApiError("Получатель не найден."));
 
-                DateTime? scheduledAt = null;
+                DateTimeOffset? scheduledAt = null;
                 if (!string.IsNullOrWhiteSpace(request.ScheduledAt))
                 {
-                    scheduledAt = DateTime.Parse(request.ScheduledAt);
-                    if (scheduledAt <= DateTime.UtcNow)
+                    scheduledAt = DateTimeOffset.Parse(request.ScheduledAt).ToUniversalTime();
+                    if (scheduledAt <= DateTimeOffset.UtcNow)
                         return Results.BadRequest(new ApiError("Время отправки должно быть в будущем."));
                 }
 
@@ -369,7 +369,7 @@ namespace CorparateChat
                     SenderId = currentUserId,
                     RecipientId = request.RecipientId,
                     Text = text,
-                    SentAt = DateTime.UtcNow,
+                    SentAt = DateTimeOffset.UtcNow,
                     ScheduledAt = scheduledAt
                 };
                 db.Messages.Add(message);
@@ -509,7 +509,7 @@ namespace CorparateChat
                     SenderId = currentUserId,
                     RecipientId = recipientId,
                     Text = text,// + $"📎 {fileNames}",
-                    SentAt = DateTime.UtcNow
+                    SentAt = DateTimeOffset.UtcNow
                 };
                 db.Messages.Add(message);
                 await db.SaveChangesAsync();
@@ -643,7 +643,7 @@ namespace CorparateChat
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
             var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
                 signingCredentials: creds,
-                expires: DateTime.UtcNow.AddDays(30),
+                expires: DateTime.Now.AddDays(30),
                 claims: claims);
             return new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(token);
         }

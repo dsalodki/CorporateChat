@@ -55,6 +55,37 @@ window.setupContextMenu = (dotNetRef) => {
     document.body.addEventListener('contextmenu', _contextMenuHandler);
 };
 
+let _sendContextMenuHandler = null;
+let _chatContextMenuBlocker = null;
+
+window.setupSendContextMenu = (dotNetRef) => {
+    if (!dotNetRef) return;
+
+    // Block browser context menu on chat (except send button)
+    if (_chatContextMenuBlocker) {
+        document.body.removeEventListener('contextmenu', _chatContextMenuBlocker);
+    }
+    _chatContextMenuBlocker = (e) => {
+        if (e.target.closest('.send-btn')) return;
+        e.preventDefault();
+    };
+    document.body.addEventListener('contextmenu', _chatContextMenuBlocker);
+
+    if (_sendContextMenuHandler) {
+        document.body.removeEventListener('contextmenu', _sendContextMenuHandler);
+    }
+    _sendContextMenuHandler = (e) => {
+        const btn = e.target.closest('.send-btn');
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const x = e.clientX;
+        const y = e.clientY;
+        dotNetRef.invokeMethodAsync('HandleSendContextMenuAsync', x, y);
+    };
+    document.body.addEventListener('contextmenu', _sendContextMenuHandler);
+};
+
 window.setupContextMenuClicks = (dotNetRef) => {
     if (!dotNetRef) return;
     document.body.addEventListener('click', async (e) => {

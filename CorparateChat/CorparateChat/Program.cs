@@ -282,6 +282,7 @@ namespace CorparateChat
                     .Where(message =>
                         (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
                         (message.SenderId == recipientId && message.RecipientId == currentUserId))
+                    .Where(message => !(message.ScheduledAt.HasValue && message.ScheduledAt > DateTimeOffset.UtcNow && message.RecipientId == currentUserId))
                     .OrderByDescending(message => message.SentAt)
                     .ThenByDescending(message => message.Id)
                     .Include(m => m.Files);
@@ -316,6 +317,7 @@ namespace CorparateChat
                     .Where(message =>
                         (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
                         (message.SenderId == recipientId && message.RecipientId == currentUserId))
+                    .Where(message => !(message.ScheduledAt.HasValue && message.ScheduledAt > DateTimeOffset.UtcNow && message.RecipientId == currentUserId))
                     .OrderByDescending(message => message.SentAt)
                     .ThenByDescending(message => message.Id)
                     .Skip(skip)
@@ -337,7 +339,8 @@ namespace CorparateChat
                 var total = await db.Messages
                     .CountAsync(message =>
                         (message.SenderId == currentUserId && message.RecipientId == recipientId) ||
-                        (message.SenderId == recipientId && message.RecipientId == currentUserId));
+                        (message.SenderId == recipientId && message.RecipientId == currentUserId) &&
+                        !(message.ScheduledAt.HasValue && message.ScheduledAt > DateTimeOffset.UtcNow && message.RecipientId == currentUserId));
 
                 return Results.Ok(new { messages, hasMore = skip + messages.Count < total });
             }).RequireAuthorization();

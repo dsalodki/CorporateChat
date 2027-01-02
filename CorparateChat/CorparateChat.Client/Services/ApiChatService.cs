@@ -35,9 +35,9 @@ public class ApiChatService : IChatService
         return (result.Messages, result.HasMore);
     }
 
-    public async Task<ChatMessage> SendAsync(int userId, string text)
+    public async Task<ChatMessage> SendAsync(int userId, string text, DateTime? scheduledAt = null)
     {
-        var json = System.Text.Json.JsonSerializer.Serialize(new { RecipientId = userId, Text = text });
+        var json = System.Text.Json.JsonSerializer.Serialize(new { RecipientId = userId, Text = text, ScheduledAt = scheduledAt?.ToString("O") });
         using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
         using var response = await _http.PostAsync("api/messages", content);
         await EnsureSuccessAsync(response);

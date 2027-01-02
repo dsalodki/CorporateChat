@@ -5,6 +5,7 @@ using CorparateChat.Components;
 using CorparateChat.Server.Hubs;
 using CorparateChat.Server.Services;
 using CorporateChat.Server.Data;
+using CorporateChat.Server.Services;
 using CorporateChat.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
@@ -118,6 +119,7 @@ namespace CorparateChat
             builder.Services.AddSignalR();
             builder.Services.AddSingleton<IPresenceService, PresenceService>();
             builder.Services.AddScoped<ServerFileUploadService>();
+            builder.Services.AddHostedService<ScheduledMessageDispatcher>();
 
             var app = builder.Build();
 
@@ -292,7 +294,8 @@ namespace CorparateChat
                         message.SentAt,
                         message.SenderId == currentUserId,
                         message.RecipientId,
-                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null))
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null,
+                        message.ScheduledAt))
                     .ToListAsync();
 
                 return Results.Ok(new { messages });
@@ -327,7 +330,8 @@ namespace CorparateChat
                         message.SentAt,
                         message.SenderId == currentUserId,
                         message.RecipientId,
-                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null))
+                        message.Files.Count > 0 ? message.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList() : null,
+                        message.ScheduledAt))
                     .ToListAsync();
 
                 var total = await db.Messages
@@ -352,23 +356,34 @@ namespace CorparateChat
                     !await db.Users.AnyAsync(user => user.Id == request.RecipientId))
                     return Results.NotFound(new ApiError("Получатель не найден."));
 
+                DateTime? scheduledAt = null;
+                if (!string.IsNullOrWhiteSpace(request.ScheduledAt))
+                {
+                    scheduledAt = DateTime.Parse(request.ScheduledAt);
+                    if (scheduledAt <= DateTime.UtcNow)
+                        return Results.BadRequest(new ApiError("Время отправки должно быть в будущем."));
+                }
+
                 var message = new ChatMessageEntity
                 {
                     SenderId = currentUserId,
                     RecipientId = request.RecipientId,
                     Text = text,
-                    SentAt = DateTime.UtcNow
+                    SentAt = DateTime.UtcNow,
+                    ScheduledAt = scheduledAt
                 };
                 db.Messages.Add(message);
                 await db.SaveChangesAsync();
 
-                var sentMessage = new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, request.RecipientId);
-                //// Notify the sender (they're viewing the chat)
-                //await chatHub.Clients.Group($"user:{currentUserId}").SendAsync("ReceiveMessage", sentMessage);
-                // Notify the recipient (incoming message)
-                var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.RecipientId);
-                var receivedMessage = new ChatMessage(message.Id, recipientUser?.DisplayName ?? "Unknown", message.Text, message.SentAt, false, currentUserId);
-                await chatHub.Clients.Group($"user:{request.RecipientId}").SendAsync("ReceiveMessage", receivedMessage);
+                var sentMessage = new ChatMessage(message.Id, "Вы", message.Text, message.SentAt, true, request.RecipientId, null, scheduledAt);
+
+                // If not scheduled, send immediately; otherwise wait for dispatcher
+                if (scheduledAt is null)
+                {
+                    var recipientUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.RecipientId);
+                    var receivedMessage = new ChatMessage(message.Id, recipientUser?.DisplayName ?? "Unknown", message.Text, message.SentAt, false, currentUserId);
+                    await chatHub.Clients.Group($"user:{request.RecipientId}").SendAsync("ReceiveMessage", receivedMessage);
+                }
 
                 return Results.Ok(sentMessage);
             }).RequireAuthorization();
@@ -407,7 +422,7 @@ namespace CorparateChat
                 await chatHub.Clients.Group($"user:{message.RecipientId}").SendAsync("MessageEdited", editPayload);
 
                 if (updated is null)
-                    return Results.Ok(new ChatMessage(id, "Вы", text, message.SentAt, true, message.RecipientId));
+                    return Results.Ok(new ChatMessage(id, "Вы", text, message.SentAt, true, message.RecipientId, null, null));
 
                 return Results.Ok(new ChatMessage(
                     updated.Id,
@@ -418,7 +433,8 @@ namespace CorparateChat
                     updated.RecipientId,
                     updated.Files.Count > 0
                         ? updated.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
-                        : null));
+                        : null,
+                    null));
 
             }).RequireAuthorization();
 
@@ -519,7 +535,8 @@ namespace CorparateChat
                     recipientId,
                     savedMessage.Files.Count > 0
                         ? savedMessage.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
-                        : null);
+                        : null,
+                    null);
                 logger.LogInformation("[Files] Sent message files: {files}", string.Join(", ", savedMessage.Files.Select(f => $"Id={f.Id}")));
 
                 // Notify the recipient
@@ -533,7 +550,8 @@ namespace CorparateChat
                     currentUserId,
                     savedMessage.Files.Count > 0
                         ? savedMessage.Files.Select(f => new FileUploadResult { Id = f.Id, FileName = f.FileName, Url = f.Url, Size = f.Size, ContentType = f.ContentType }).ToList()
-                        : null);
+                        : null,
+                    null);
                 await chatHub.Clients.Group($"user:{recipientId}").SendAsync("ReceiveMessage", receivedMessage);
                 logger.LogInformation("[Files] Notified recipient {recipientId}", recipientId);
 
@@ -632,7 +650,7 @@ namespace CorparateChat
 
         internal record RegisterRequest(string? Username, string? DisplayName, string? Password);
         internal record LoginRequest(string? Username, string? Password);
-        internal record SendMessageRequest(int RecipientId, string? Text);
+        internal record SendMessageRequest(int RecipientId, string? Text, string? ScheduledAt);
         internal record EditMessageRequest(string? Text);
     }
 }

@@ -21,7 +21,8 @@
 }
 
 <div Style="height:calc(100vh - 64px); max-width:768px; margin:0 auto; padding:0; display:grid; grid-template-rows: auto auto 1fr auto;"
-     @onclick="OnContainerClick">
+     @onclick="OnContainerClick"
+     @oncontextmenu:preventDefault>
         <div class="pa-2 d-flex align-center" style="gap:8px;">
             <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("/"))" />
             @if (_user is not null)
@@ -158,8 +159,16 @@
                             {
                                 @m.Text
                             }
-                            <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right;">
-                                @m.Time.ToString("HH:mm")
+                            <MudText Typo="Typo.caption" Style="opacity:.7; text-align:right; display:flex; align-items:center; justify-content:flex-end; gap:3px;">
+                                @if (m.ScheduledAt.HasValue)
+                                {
+                                    <MudIcon Icon="@Icons.Material.Filled.Schedule" Style="font-size:14px;" />
+                                    <span title="Отложено">@m.ScheduledAt.Value.ToString("dd.MM.yyyy HH:mm")</span>
+                                }
+                                else
+                                {
+                                    @m.Time.ToString("HH:mm")
+                                }
                             </MudText>
                         </div>
                     }
@@ -200,10 +209,47 @@
             <textarea @ref="_chatInputRef" @bind="_input" @bind:event="oninput"
                       Rows="3" placeholder="Введите сообщение..."
                       Style="flex:1; resize:none; border:1px solid var(--mud-palette-text-primary); border-radius:4px; padding:8px; font:inherit; background:transparent;"></textarea>
-            <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
-                           Disabled="@(string.IsNullOrWhiteSpace(_input) && _pendingFiles.Count == 0)" OnClick="SendAsync" />
+            <div style="position:relative; display:inline-block;" @oncontextmenu:preventDefault>
+                <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
+                               Disabled="@(string.IsNullOrWhiteSpace(_input) && _pendingFiles.Count == 0)"
+                               OnClick="OnSendClick"
+                               @oncontextmenu="OnSendButtonRightClick" />
+            </div>
 
         </div>
+
+        @if (_showSendMenu)
+        {
+            <div class="send-context-menu mud-paper mud-paper-elevation-3"
+                 style="left:@(_sendMenuX.ToString())px; top:@(_sendMenuY.ToString())px; min-width:200px; border-radius:8px; overflow:hidden; z-index:10002;">
+                <div class="send-context-menu-item" @onclick="OpenSchedulePickerAsync" style="cursor:pointer;">
+                    <MudIcon Icon="@Icons.Material.Filled.Event" Style="margin-right:8px;" />Отложить отправку
+                </div>
+                @if (_sendScheduledAt.HasValue)
+                {
+                    <div class="send-context-menu-item send-context-menu-divider"></div>
+                    <div class="send-context-menu-item send-context-menu-scheduled" @onclick="CancelScheduleAsync" style="cursor:pointer;">
+                        <MudIcon Icon="@Icons.Material.Filled.Schedule" Style="margin-right:8px;" />
+                        Отложено: @_sendScheduledAt.Value.ToString("dd.MM.yyyy HH:mm")
+                        <MudIcon Icon="@Icons.Material.Filled.Close" Style="margin-right:4px; margin-left:auto; font-size:16px;" />
+                    </div>
+                }
+            </div>
+        }
+
+        @if (_showDateTimePicker)
+        {
+            <div class="send-context-menu mud-paper mud-paper-elevation-3"
+                 style="left:@(_sendMenuX.ToString())px; top:@(_sendMenuY.ToString())px; min-width:280px; border-radius:8px; overflow:hidden; z-index:10003; padding:12px;">
+                <MudText Typo="Typo.subtitle2" Style="margin-bottom:8px;">Выберите дату и время отправки</MudText>
+                <MudDatePicker @bind-Date="_pickDate" Label="Дата" Format="dd.MM.yyyy" />
+                <div style="margin-top:8px; display:flex; gap:8px; align-items:center;">
+                    <MudTimePicker @bind-Time="_pickTime" Label="Время" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ConfirmScheduleAsync" Disabled="@(!HasValidSchedule)">Отправить</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CancelSchedulePickerAsync">Отмена</MudButton>
+                </div>
+            </div>
+        }
 
         @if (_contextMessageId is not null)
         {
@@ -258,6 +304,18 @@
     // File upload
     private ElementReference _fileInputRef;
     private List<SelectedFile> _pendingFiles = new();
+
+    // Send context menu (right-click)
+    private bool _showSendMenu;
+    private double _sendMenuX = 0;
+    private double _sendMenuY = 0;
+    private DateTime? _sendScheduledAt;
+
+    // Date/time picker for scheduling
+    private bool _showDateTimePicker;
+    private DateTime? _pickDate;
+    private TimeSpan? _pickTime;
+    private DateTime? _pickDateTime;
 
     private record SelectedFile(string Name, Stream Stream, string ContentType);
 
@@ -491,7 +549,7 @@
         await JS.InvokeVoidAsync("chatInputHelper.clearInput", _chatInputRef);
     }
 
-    private async Task SendAsync()
+    private async Task SendAsync(DateTime? scheduledAt = null)
     {
         var text = _input?.Trim();
         if (string.IsNullOrEmpty(text) && _pendingFiles.Count == 0 || _typing) return;
@@ -546,7 +604,7 @@
             }
             else
             {
-                _messages.Add(await ChatService.SendAsync(UserId, text));
+                _messages.Add(await ChatService.SendAsync(UserId, text, scheduledAt));
             }
             await ScrollAsync();
         }
@@ -697,6 +755,116 @@
     private void OnContainerClick()
     {
         CloseContextMenu();
+        CloseSendMenu();
+        CloseDateTimePicker();
+    }
+
+    // ---- Send context menu (right-click) ----
+    private void OnSendClick()
+    {
+        _ = SendAsync();
+    }
+
+    private void OnSendButtonRightClick(MouseEventArgs e)
+    {
+        _sendMenuX = e.ClientX;
+        _sendMenuY = e.ClientY;
+        _showSendMenu = true;
+        _showDateTimePicker = false;
+        StateHasChanged();
+    }
+
+    private void CloseSendMenu()
+    {
+        _showSendMenu = false;
+        StateHasChanged();
+    }
+
+    private void OpenSchedulePickerAsync()
+    {
+        CloseSendMenu();
+        _showDateTimePicker = true;
+        _pickDate = DateTime.Today.AddDays(1);
+        _pickTime = TimeSpan.FromHours(9);
+        StateHasChanged();
+    }
+
+    private bool HasValidSchedule => _pickDate.HasValue && _pickTime.HasValue;
+
+    private async Task ConfirmScheduleAsync()
+    {
+        if (!HasValidSchedule) return;
+
+        _pickDateTime = _pickDate.Value.Date + _pickTime.Value;
+        if (_pickDateTime.Value <= DateTime.UtcNow)
+        {
+            Snackbar.Add("Время отправки должно быть в будущем", Severity.Error);
+            return;
+        }
+
+        _sendScheduledAt = _pickDateTime.Value;
+        _showDateTimePicker = false;
+        StateHasChanged();
+
+        // Now send with schedule
+        var text = _input?.Trim();
+        if (string.IsNullOrEmpty(text) && _pendingFiles.Count == 0)
+        {
+            _sendScheduledAt = null;
+            Snackbar.Add("Введите сообщение или прикрепите файл", Severity.Warning);
+            return;
+        }
+
+        var pendingFiles = _pendingFiles.ToList();
+        _pendingFiles.Clear();
+        _input = "";
+        _typing = true;
+
+        try
+        {
+            if (pendingFiles.Count > 0)
+            {
+                Snackbar.Add("Отложенная отправка доступна только для текстовых сообщений", Severity.Warning);
+                _pendingFiles.AddRange(pendingFiles);
+                _sendScheduledAt = null;
+                return;
+            }
+
+            _messages.Add(await ChatService.SendAsync(UserId, text, _sendScheduledAt));
+            Snackbar.Add($"Сообщение будет отправлено {_sendScheduledAt.Value.ToString("dd.MM.yyyy HH:mm")}", Severity.Info);
+            await ScrollAsync();
+        }
+        catch (Exception ex)
+        {
+            _input = text;
+            _pendingFiles.AddRange(pendingFiles);
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _sendScheduledAt = null;
+            _typing = false;
+        }
+    }
+
+    private void CancelScheduleAsync()
+    {
+        _sendScheduledAt = null;
+        CloseSendMenu();
+        StateHasChanged();
+    }
+
+    private void CloseDateTimePicker()
+    {
+        _showDateTimePicker = false;
+        StateHasChanged();
+    }
+
+    private void CancelSchedulePickerAsync()
+    {
+        _showDateTimePicker = false;
+        _pickDateTime = null;
+        StateHasChanged();
     }
 
     private void DeleteMessageAsync(ChatMessage message)
@@ -974,5 +1142,37 @@
 
 .file-link:hover {
     background: rgba(0, 0, 0, 0.08) !important;
+}
+
+.send-context-menu {
+    position: fixed;
+    z-index: 10002;
+    background: var(--mud-palette-surface);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+}
+
+.send-context-menu-item {
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    color: var(--mud-palette-text-primary);
+    transition: background 0.15s;
+}
+
+.send-context-menu-item:hover {
+    background: var(--mud-palette-hover);
+}
+
+.send-context-menu-scheduled {
+    color: var(--mud-palette-primary);
+    font-weight: 500;
+}
+
+.send-context-menu-divider {
+    height: 1px;
+    background: var(--mud-palette-divider);
+    margin: 4px 0;
 }
 </style>

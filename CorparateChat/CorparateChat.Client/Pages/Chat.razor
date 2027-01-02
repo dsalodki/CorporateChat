@@ -423,7 +423,7 @@
             var idx = _messages.IndexOf(msg);
             if (idx >= 0)
             {
-                _messages[idx] = new ChatMessage(msg.Id, msg.Author, text, time, msg.IsMine, msg.RecipientId, files);
+                _messages[idx] = new ChatMessage(msg.Id, msg.Author, text, time, msg.IsMine, msg.RecipientId, files, msg.ScheduledAt);
             }
 
             await ScrollAsync();

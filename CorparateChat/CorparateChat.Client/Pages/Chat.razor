@@ -1095,6 +1095,7 @@
         var id = _contextMessageId;
         var msg = _messages.FirstOrDefault(m => m.Id == id);
         if (msg is not null) StartEditAsync(msg);
+        CloseContextMenu();
     }
 
     private async Task OnContextMenuDeleteAsync()
@@ -1102,6 +1103,7 @@
         var id = _contextMessageId;
         var msg = _messages.FirstOrDefault(m => m.Id == id);
         if (msg is not null) DeleteMessageAsync(msg);
+        CloseContextMenu();
     }
 }
 

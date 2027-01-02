@@ -191,16 +191,18 @@
                 </div>
             </div>
         }
+
         <div class="pa-3 d-flex align-center" style="gap:8px;">
             <input type="file" @ref="_fileInputRef" multiple Style="display:none"
                    @onchange="OnFileSelectedAsync" />
             <MudIconButton Icon="@Icons.Material.Filled.AttachFile" Color="Color.Primary"
                            Variant="Variant.Text" OnClick="OpenFilePickerAsync" />
-            <MudTextField @ref="_chatInputRef" @bind-Value="_input" T="string" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          Placeholder="Введите сообщение..." Immediate="true"
-                          OnKeyDown="OnKeyDown" />
+            <textarea @ref="_chatInputRef" @bind="_input" @bind:event="oninput"
+                      Rows="3" placeholder="Введите сообщение..."
+                      Style="flex:1; resize:none; border:1px solid var(--mud-palette-text-primary); border-radius:4px; padding:8px; font:inherit; background:transparent;"></textarea>
             <MudIconButton Icon="@Icons.Material.Filled.Send" Color="Color.Primary" Variant="Variant.Filled"
                            Disabled="@(string.IsNullOrWhiteSpace(_input) && _pendingFiles.Count == 0)" OnClick="SendAsync" />
+
         </div>
 
         @if (_contextMessageId is not null)
@@ -229,7 +231,7 @@
     private int _skip = 0;
     private const int PageSize = 100;
     private ElementReference _container;
-    private MudTextField<string>? _chatInputRef;
+    private ElementReference _chatInputRef;
     private MudTextField<string>? _searchInputRef;
 
     // Editing
@@ -389,12 +391,10 @@
             await JS.InvokeVoidAsync("setupScrollListener", _container, _dotNetRef);
             await JS.InvokeVoidAsync("setupContextMenu", _dotNetRef);
             await JS.InvokeVoidAsync("setupKeyboardShortcuts", _dotNetRef);
+            await JS.InvokeVoidAsync("chatInputHelper.setupChatInput", _chatInputRef, _dotNetRef);
             // Focus chat input on page load
             await Task.Delay(100);
-            if (_chatInputRef is not null)
-            {
-                await _chatInputRef.FocusAsync();
-            }
+            await _chatInputRef.FocusAsync();
         }
     }
 
@@ -484,9 +484,11 @@
 
 
 
-    private async Task OnKeyDown(KeyboardEventArgs e)
+    [JSInvokable]
+    public async Task HandleEnterKeyAsync()
     {
-        if (e.Key == "Enter" && !e.ShiftKey) await SendAsync();
+        await SendAsync();
+        await JS.InvokeVoidAsync("chatInputHelper.clearInput", _chatInputRef);
     }
 
     private async Task SendAsync()
@@ -926,6 +928,8 @@
     border-radius: 12px;
     padding: 8px 12px;
     position: relative;
+    min-height: 3em;
+    overflow-y: auto;
 }
 
 .context-menu {
